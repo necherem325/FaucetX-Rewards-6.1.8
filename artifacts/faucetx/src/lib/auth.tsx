@@ -4,6 +4,7 @@ import { getTelegramUser, getStartParam, getInitData, initTelegram, hapticNotify
 import { configureAds } from './ads';
 import type { Profile, PlatformSettings } from './types';
 import type { Session } from '@supabase/supabase-js';
+import { promiseWithTimeout } from './promiseWithTimeout';
 
 const OWNER_TELEGRAM_ID = 8307302561;
 
@@ -37,13 +38,22 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const isInTelegram = typeof window !== 'undefined' && !!window.Telegram?.WebApp?.initData;
 
   async function fetchProfile(userId: string) {
-    const { data } = await supabase
+    const { data, error } = await supabase
       .from('profiles')
       .select('*')
       .eq('id', userId)
       .maybeSingle();
+    if (error) throw error;
     setProfile(data as Profile | null);
-    if (data) await supabase.rpc('touch_user_activity');
+    if (data) {
+      void Promise.resolve(supabase.rpc('touch_user_activity'))
+        .then(({ error: activityError }) => {
+          if (activityError) console.error('User activity update failed:', activityError);
+        })
+        .catch((activityError) => {
+          console.error('User activity update failed:', activityError);
+        });
+    }
     return data as Profile | null;
   }
 
@@ -65,11 +75,17 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }
 
   async function checkAdmin(userId: string) {
-    const { data } = await supabase
+    const { data, error } = await supabase
       .from('admin_users')
       .select('role')
       .eq('user_id', userId)
       .maybeSingle();
+    if (error) {
+      console.error('Admin permission lookup failed:', error);
+      setAdminRole(null);
+      setIsAdmin(getTelegramUser()?.id === OWNER_TELEGRAM_ID);
+      return;
+    }
     setAdminRole(data?.role ?? null);
     const tgUser = getTelegramUser();
     const isOwner = tgUser?.id === OWNER_TELEGRAM_ID;
@@ -78,12 +94,29 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }
 
   async function checkAdvertiser(userId: string) {
-    const { data } = await supabase
+    const { data, error } = await supabase
       .from('advertisers')
       .select('id')
       .eq('user_id', userId)
       .maybeSingle();
+    if (error) {
+      console.error('Advertiser permission lookup failed:', error);
+      setIsAdvertiser(false);
+      return;
+    }
     setIsAdvertiser(!!data);
+  }
+
+  function loadNonCriticalStartupData(userId: string) {
+    void fetchSettings().catch((error) => {
+      console.error('Platform settings request failed during startup:', error);
+    });
+    void checkAdmin(userId).catch((error) => {
+      console.error('Admin permission lookup failed during startup:', error);
+    });
+    void checkAdvertiser(userId).catch((error) => {
+      console.error('Advertiser permission lookup failed during startup:', error);
+    });
   }
 
   async function refreshProfile() {
@@ -97,7 +130,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }
 
   async function signIn() {
-    initTelegram();
+    try {
+      initTelegram();
+    } catch (error) {
+      console.error('Telegram WebApp initialization failed:', error);
+    }
     // Read fresh from window each time — avoids module-evaluation timing issues
     const webApp = window.Telegram?.WebApp;
     const initData = webApp?.initData ?? '';
@@ -118,7 +155,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       if (!supabaseUrl || !supabaseUrl.startsWith('http')) {
         const msg = 'Missing or invalid VITE_SUPABASE_URL environment variable. Please set VITE_SUPABASE_URL to your Supabase project URL in Vercel (e.g. https://your-project.supabase.co).';
         console.error(msg);
-        setAuthError(msg);
+        setAuthError('Authentication is temporarily unavailable. Please try again later.');
         setLoading(false);
         return;
       }
@@ -126,7 +163,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       if (!anonKey) {
         const msg = 'Missing VITE_SUPABASE_ANON_KEY environment variable. Please set it in Vercel.';
         console.error(msg);
-        setAuthError(msg);
+        setAuthError('Authentication is temporarily unavailable. Please try again later.');
         setLoading(false);
         return;
       }
@@ -139,14 +176,18 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         window.localStorage.setItem(storageKey, deviceId);
       }
 
-      const response = await fetch(apiUrl, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${anonKey}`,
-        },
-        body: JSON.stringify({ initData, deviceId }),
-      });
+      const response = await promiseWithTimeout(
+        fetch(apiUrl, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${anonKey}`,
+          },
+          body: JSON.stringify({ initData, deviceId }),
+        }),
+        15_000,
+        'Timed out contacting the authentication service.',
+      );
 
       if (!response.ok) {
         const err = await response.json().catch(() => ({}));
@@ -166,15 +207,16 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       if (error) throw error;
 
       setSession(sessionData.session);
-      await fetchProfile(data.user_id);
-      await fetchSettings();
-      await checkAdmin(data.user_id);
-      await checkAdvertiser(data.user_id);
+      await promiseWithTimeout(
+        fetchProfile(data.user_id),
+        15_000,
+        'Timed out loading the account profile.',
+      );
+      loadNonCriticalStartupData(data.user_id);
       hapticNotify('success');
     } catch (err) {
-      const msg = err instanceof Error ? err.message : 'Unknown error';
-      console.error('Auth error:', msg);
-      setAuthError(msg);
+      console.error('Authentication failed:', err);
+      setAuthError('Authentication could not be completed. Check your connection and try again.');
       hapticNotify('error');
     } finally {
       setLoading(false);
@@ -191,38 +233,64 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }
 
   useEffect(() => {
-    (async () => {
-      const { data: { session: existingSession } } = await supabase.auth.getSession();
-      if (existingSession) {
-        setSession(existingSession);
-        await fetchProfile(existingSession.user.id);
-        await fetchSettings();
-        await checkAdmin(existingSession.user.id);
-        await checkAdvertiser(existingSession.user.id);
-        setLoading(false);
-      } else {
-        await signIn();
-      }
-    })();
+    let active = true;
+    const restoreSession = async () => {
+      try {
+        const { data, error } = await promiseWithTimeout(
+          supabase.auth.getSession(),
+          15_000,
+          'Timed out restoring the saved session.',
+        );
+        if (error) throw error;
 
-    const { data: { subscription } } = supabase.auth.onAuthStateChange((_event, newSession) => {
+        const existingSession = data.session;
+        if (existingSession) {
+          setSession(existingSession);
+          await promiseWithTimeout(
+            fetchProfile(existingSession.user.id),
+            15_000,
+            'Timed out loading the account profile.',
+          );
+          if (active) {
+            setAuthError(null);
+            loadNonCriticalStartupData(existingSession.user.id);
+          }
+        } else {
+          await signIn();
+        }
+      } catch (error) {
+        console.error('Application session restoration failed:', error);
+        if (active) {
+          setAuthError('Could not restore your session. Check your connection and retry.');
+        }
+      } finally {
+        if (active) setLoading(false);
+      }
+    };
+    void restoreSession();
+
+    const { data: { subscription } } = supabase.auth.onAuthStateChange((event, newSession) => {
+      if (event === 'INITIAL_SESSION') return;
       (async () => {
         setSession(newSession);
         if (newSession) {
           await fetchProfile(newSession.user.id);
-          await fetchSettings();
-          await checkAdmin(newSession.user.id);
-          await checkAdvertiser(newSession.user.id);
+          loadNonCriticalStartupData(newSession.user.id);
         } else {
           setProfile(null);
           setIsAdmin(false);
           setAdminRole(null);
           setIsAdvertiser(false);
         }
-      })();
+      })().catch((error) => {
+        console.error('Authentication state update failed:', error);
+      });
     });
 
-    return () => subscription.unsubscribe();
+    return () => {
+      active = false;
+      subscription.unsubscribe();
+    };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 

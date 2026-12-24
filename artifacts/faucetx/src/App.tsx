@@ -66,7 +66,11 @@ function AppContent() {
 
   if (loading) {
     return (
-      <div className="min-h-screen min-h-[100dvh] flex items-center justify-center bg-ink">
+      <div
+        role="status"
+        aria-live="polite"
+        className="min-h-screen min-h-[100dvh] flex flex-col items-center justify-center gap-4 bg-ink text-white"
+      >
         <motion.div
           animate={{ scale: [0.9, 1.1, 0.9] }}
           transition={{ duration: 2, repeat: Infinity, ease: "easeInOut" }}
@@ -78,6 +82,7 @@ function AppContent() {
             className="h-full w-full rounded-full object-cover"
           />
         </motion.div>
+        <p className="text-sm text-white/65">Loading your account…</p>
       </div>
     );
   }
@@ -132,13 +137,11 @@ function AppContent() {
   }
 
   if (!profile) {
-    const headline = isInTelegram && authError
-      ? 'Authentication Failed'
+    const headline = authError
+      ? 'Unable to start FaucetX'
       : 'Open in Telegram';
-
-    const body = isInTelegram && authError
-      ? authError
-      : 'Please open this app through Telegram to start earning FCX coins.';
+    const body = authError ??
+      'Please open this app through Telegram to start earning FCX coins.';
 
     return (
       <div className="min-h-screen flex flex-col items-center justify-center gap-6 px-4 bg-app">
@@ -149,7 +152,7 @@ function AppContent() {
           <h1 className="text-2xl font-bold text-white mb-2 tracking-tight">{headline}</h1>
           <p className="text-sm text-muted max-w-xs">{body}</p>
         </div>
-        {isInTelegram && authError && (
+        {authError && (
           <button
             onClick={() => window.location.reload()}
             className="mt-4 rounded-xl bg-btn px-8 py-3 font-bold text-white transition-all active:scale-95"

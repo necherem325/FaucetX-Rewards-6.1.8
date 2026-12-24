@@ -12,7 +12,26 @@
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
   </head>
   <body>
-    <div id="root"></div>
+    <div id="root">
+      <main
+        id="app-startup-fallback"
+        role="status"
+        style="min-height:100vh;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:12px;background:#110d1f;color:#fff;font:500 16px Inter,system-ui,sans-serif;text-align:center;padding:24px"
+      >
+        <p id="app-startup-message">Starting FaucetX Rewards…</p>
+        <a href="" style="color:#c4b5fd">Reload app</a>
+      </main>
+    </div>
+    <script>
+      window.setTimeout(() => {
+        const fallback = document.getElementById('app-startup-fallback');
+        const message = document.getElementById('app-startup-message');
+        if (fallback && message) {
+          fallback.setAttribute('role', 'alert');
+          message.textContent = 'FaucetX could not start. Please reload and try again.';
+        }
+      }, 15000);
+    </script>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>

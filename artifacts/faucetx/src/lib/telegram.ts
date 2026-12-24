@@ -74,16 +74,20 @@ export const tg = typeof window !== 'undefined' ? window.Telegram?.WebApp : unde
 
 export function initTelegram() {
   if (!tg) return;
-  tg.ready();
-  tg.expand();
-  tg.disableVerticalSwipes?.();
-  const surfaceColor = getComputedStyle(document.documentElement)
-    .getPropertyValue('--color-ink')
-    .trim();
-  if (surfaceColor) {
-    tg.setHeaderColor?.(surfaceColor);
-    tg.setBackgroundColor?.(surfaceColor);
-    tg.setBottomBarColor?.(surfaceColor);
+  try {
+    tg.ready();
+    tg.expand();
+    tg.disableVerticalSwipes?.();
+    const surfaceColor = getComputedStyle(document.documentElement)
+      .getPropertyValue('--color-ink')
+      .trim();
+    if (surfaceColor) {
+      tg.setHeaderColor?.(surfaceColor);
+      tg.setBackgroundColor?.(surfaceColor);
+      tg.setBottomBarColor?.(surfaceColor);
+    }
+  } catch (error) {
+    console.error('Telegram WebApp initialization failed:', error);
   }
 }
 
