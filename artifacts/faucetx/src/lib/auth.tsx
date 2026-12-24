@@ -44,6 +44,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       .eq('id', userId)
       .maybeSingle();
     if (error) throw error;
+    console.info('[FaucetX] Profile request completed; profile present:', Boolean(data));
     setProfile(data as Profile | null);
     if (data) {
       void Promise.resolve(supabase.rpc('touch_user_activity'))
@@ -139,6 +140,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     const webApp = window.Telegram?.WebApp;
     const initData = webApp?.initData ?? '';
     const tgUser = webApp?.initDataUnsafe?.user ?? null;
+    console.info(
+      '[FaucetX] Telegram authentication context:',
+      Boolean(webApp),
+      Boolean(initData),
+    );
 
     if (!initData || !tgUser) {
       // Not running inside Telegram — expected when opening in a browser
@@ -188,6 +194,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         15_000,
         'Timed out contacting the authentication service.',
       );
+      console.info('[FaucetX] Telegram authentication endpoint status:', response.status);
 
       if (!response.ok) {
         const err = await response.json().catch(() => ({}));
@@ -244,6 +251,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         if (error) throw error;
 
         const existingSession = data.session;
+        console.info(
+          '[FaucetX] Session restoration completed; session present:',
+          Boolean(existingSession),
+        );
         if (existingSession) {
           setSession(existingSession);
           await promiseWithTimeout(

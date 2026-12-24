@@ -1,3 +1,4 @@
+import '../lib/tonBufferPolyfill';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   AlertCircle,
@@ -544,13 +545,16 @@ export function TonConnectDepositScreen({ referenceId }: { referenceId: string }
               <Wallet className="h-5 w-5 shrink-0 text-emerald-300" />
               <div className="min-w-0 flex-1">
                 <p className="text-xs text-white/45">Connected address</p>
-                <p className="mt-1 break-all font-mono text-xs">{friendlyWalletAddress}</p>
+                <p className="mt-1 break-all font-mono text-xs">
+                  {friendlyWalletAddress ?? 'Address unavailable'}
+                </p>
                 {!isMainnet && <p className="mt-2 text-xs font-medium text-rose-300">Switch your wallet to TON Mainnet before paying.</p>}
               </div>
               <button
                 type="button"
                 onClick={() => void copyConnectedWalletAddress()}
                 aria-label="Copy connected wallet address"
+                disabled={!friendlyWalletAddress}
                 className="shrink-0 rounded-xl bg-white/5 p-2 text-white/65"
               >
                 <Copy className="h-4 w-4" />

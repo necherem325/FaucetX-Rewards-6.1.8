@@ -1,6 +1,7 @@
-import { useState, useEffect } from 'react';
+import { lazy, Suspense, useState, useEffect } from 'react';
 import { AuthProvider, useAuth } from './lib/auth';
 import { initTelegram } from './lib/telegram';
+import { AppErrorBoundary } from './components/AppErrorBoundary';
 import { ToastContainer } from './components/ui/Toast';
 import { BottomNav } from './components/BottomNav';
 import { HomeScreen } from './screens/HomeScreen';
@@ -30,7 +31,12 @@ import { AnimatePresence, motion } from 'framer-motion';
 import { CryptoDepositScreen } from './screens/CryptoDepositScreen';
 import { FaucetPayDepositScreen } from './screens/FaucetPayDepositScreen';
 import { TelegramStarsDepositScreen } from './screens/TelegramStarsDepositScreen';
-import { TonConnectDepositScreen } from './screens/TonConnectDepositScreen';
+
+const TonConnectDepositScreen = lazy(() =>
+  import('./screens/TonConnectDepositScreen').then(({ TonConnectDepositScreen }) => ({
+    default: TonConnectDepositScreen,
+  }))
+);
 
 function AppContent() {
   const { profile, loading, settings, authError, isInTelegram } = useAuth();
@@ -133,7 +139,35 @@ function AppContent() {
     } catch {
       referenceId = '';
     }
-    return <TonConnectDepositScreen referenceId={referenceId} />;
+    return (
+      <AppErrorBoundary
+        fallback={
+          <>
+            <h1 className="text-xl font-bold">TON Connect deposit unavailable</h1>
+            <p className="max-w-sm text-sm text-white/65">
+              This deposit page could not load. The rest of FaucetX is unaffected.
+            </p>
+            <button
+              type="button"
+              onClick={() => window.location.reload()}
+              className="rounded-xl bg-btn px-6 py-3 font-bold text-white"
+            >
+              Reload deposit page
+            </button>
+          </>
+        }
+      >
+        <Suspense
+          fallback={
+            <main role="status" className="flex min-h-screen items-center justify-center bg-ink text-white">
+              Loading TON Connect deposit…
+            </main>
+          }
+        >
+          <TonConnectDepositScreen referenceId={referenceId} />
+        </Suspense>
+      </AppErrorBoundary>
+    );
   }
 
   if (!profile) {
@@ -231,6 +265,10 @@ function AppContent() {
 }
 
 export default function App() {
+  useEffect(() => {
+    console.info('[FaucetX] React app committed to the DOM.');
+  }, []);
+
   return (
     <AuthProvider>
       <AppContent />
