@@ -1,0 +1,74 @@
+function escapeHtml(value: string): string {
+  return value.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;");
+}
+
+export function notificationMessage(
+  payload: Record<string, unknown>,
+  depositId: string,
+): string {
+  const amount = Number(payload["amount_usd"]);
+  if (!Number.isFinite(amount) || amount <= 0) {
+    throw new Error("Deposit notification amount is invalid");
+  }
+  const hash = typeof payload["payin_hash"] === "string" && payload["payin_hash"].trim()
+    ? `\nPayment Hash: <code>${escapeHtml(payload["payin_hash"])}</code>`
+    : "";
+  const reference = typeof payload["numeric_reference"] === "string"
+    ? payload["numeric_reference"]
+    : depositId;
+  if (payload["payment_provider"] === "ton_connect") {
+    const asset = payload["asset"] === "usdt_ton"
+      ? "USDT"
+      : payload["asset"] === "ton" ? "TON" : null;
+    const decimals = Number(payload["crypto_decimals"]);
+    const cryptoAmountUnits = payload["crypto_amount_units"];
+    const transactionId = typeof payload["transaction_id"] === "string"
+      ? payload["transaction_id"]
+      : null;
+    if (
+      !asset ||
+      typeof cryptoAmountUnits !== "string" && typeof cryptoAmountUnits !== "number" ||
+      !/^\d+$/.test(String(cryptoAmountUnits)) ||
+      !Number.isInteger(decimals) ||
+      decimals < 0 ||
+      decimals > 9 ||
+      !transactionId
+    ) throw new Error("TON Connect notification payment details are invalid");
+    const transactionHash = transactionId.split(":")[0] ?? "";
+    if (!/^[0-9a-f]{64}$/i.test(transactionHash)) {
+      throw new Error("TON Connect notification transaction hash is invalid");
+    }
+    const assetName = asset === "TON" ? "TON Coin" : "USDT";
+    const explorerUrl = `https://tonviewer.com/${transactionHash}`;
+    return "✅ <b>Payment Successful!</b>\n\n" +
+      "Your TON Connect deposit has been successfully verified and credited to your FaucetX Advertising Balance.\n\n" +
+      "<b>Deposit Details</b>\n" +
+      `- Amount: $${amount.toFixed(2)}\n` +
+      `- Asset: ${assetName}\n` +
+      `- Deposit Reference: <code>${escapeHtml(reference)}</code>\n` +
+      `- Transaction Hash: <a href="${explorerUrl}"><code>${transactionHash}</code></a>\n\n` +
+      "<b>Status:</b> Successfully credited ✅\n\n" +
+      "Thank you for using FaucetX Rewards!";
+  }
+  if (payload["payment_provider"] === "faucetpay") {
+    return "✅ <b>We've received your FaucetPay deposit!</b>\n\n" +
+      `💰 $${amount.toFixed(2)} USD has been credited to your Advertising Balance.\n\n` +
+      `🔖 Deposit Reference: <code>${escapeHtml(reference)}</code>\n\n` +
+      "You can now use this balance to create your advertising campaigns.";
+  }
+  if (payload["payment_provider"] === "telegram_stars") {
+    const starsAmount = Number(payload["stars_amount"]);
+    if (!Number.isSafeInteger(starsAmount) || starsAmount < 1) {
+      throw new Error("Telegram Stars notification amount is invalid");
+    }
+    return "✅ <b>We've received your Telegram Stars deposit!</b>\n\n" +
+      `$${amount.toFixed(2)} USD has been credited to your advertising balance.\n\n` +
+      `Deposit Reference: <code>${escapeHtml(reference)}</code>\n\n` +
+      `Telegram Stars Paid: <b>${starsAmount}</b>\n\n` +
+      "You can now use this balance to create your advertising campaigns.";
+  }
+  return "✅ <b>We've received your deposit.</b>\n\n" +
+    `<b>$${amount.toFixed(2)} USD</b> has been credited to your advertising balance.\n\n` +
+    `Deposit Reference: <code>${escapeHtml(reference)}</code>${hash}\n\n` +
+    "You can now use this balance to create your advertising campaigns.";
+}

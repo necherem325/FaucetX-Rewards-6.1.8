@@ -22,6 +22,7 @@ import { telegramInitDataMatchesUser } from "../lib/telegram-web-app-auth.js";
 import { tonConnectDepositDetailsForMiniApp } from "../lib/telegram-ton-connect-deposit.js";
 import { logger } from "../lib/logger.js";
 import { hasValidCronAuthorization } from "../lib/cron-authorization.js";
+import { processTelegramCryptoDepositNotifications } from "../lib/telegram-crypto-deposit-notifications.js";
 
 const router = Router();
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
@@ -169,14 +170,28 @@ function parseTargets(value: unknown): JsonRecord[] {
   return value.filter(isRecord);
 }
 
+async function drainTelegramDepositNotifications(): Promise<void> {
+  try {
+    await processTelegramCryptoDepositNotifications();
+  } catch (error) {
+    logger.error(
+      { error: error instanceof Error ? error.message : "Unknown notification error" },
+      "TON Connect payment notification processing failed",
+    );
+  }
+}
+
 async function verifyTargets(targets: JsonRecord[]): Promise<{
   checked: number;
   settled: number;
   underpaid: number;
   excessReview: number;
 }> {
-  if (!targets.length) return { checked: 0, settled: 0, underpaid: 0, excessReview: 0 };
   const totals = { checked: 0, settled: 0, underpaid: 0, excessReview: 0 };
+  if (!targets.length) {
+    await drainTelegramDepositNotifications();
+    return totals;
+  }
   const targetsByTreasury = new Map<string, JsonRecord[]>();
   for (const target of targets) {
     if (
@@ -317,6 +332,7 @@ async function verifyTargets(targets: JsonRecord[]): Promise<{
       }
     }
   }
+  await drainTelegramDepositNotifications();
   return totals;
 }
 

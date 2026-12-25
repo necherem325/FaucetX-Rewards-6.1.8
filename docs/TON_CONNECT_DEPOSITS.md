@@ -90,6 +90,17 @@ invocations: chain transaction IDs are unique, and the settlement RPC locks the
 advertiser/deposit/attempt before crediting. Overlapping scans can repeat
 provider work but cannot credit a transaction twice.
 
+After settlement, the verifier drains the shared Telegram deposit-notification
+outbox. The settlement RPC inserts the outbox row in the same transaction as
+the Advertising Balance credit; a unique deposit constraint prevents multiple
+success rows for repeated verification. Failed deliveries remain queued for
+bounded exponential retry by the same verifier or the
+`/api/internal/telegram-crypto-deposit-notifications` worker. Telegram's
+`sendMessage` API has no idempotency-key support, so a connection loss after
+Telegram accepted a message but before the server received its response cannot
+be distinguished from a failed send; ordinary retries and duplicate
+verification are guarded by the outbox lease and delivered state.
+
 Retry network failures, timeouts, and HTTP 5xx responses with bounded backoff.
 Do not retry 401 responses; fix the secret configuration. A missing
 `CRON_SECRET` returns 503, and an invalid bearer secret returns 401. Provider

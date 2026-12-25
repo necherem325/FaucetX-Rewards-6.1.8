@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
 import test from "node:test";
 import { Address, beginCell, Cell, type Transaction } from "@ton/core";
 import {
@@ -20,6 +21,16 @@ import {
   telegramTonConnectDepositPageUrl,
   tonConnectDepositDetailsForMiniApp,
 } from "../src/lib/telegram-ton-connect-deposit.ts";
+import { notificationMessage } from "../src/lib/telegram-deposit-notification-message.ts";
+
+const tonConnectMigration = await readFile(
+  new URL("../../../supabase/migrations/20261222100000_ton_connect_dual_asset_deposits.sql", import.meta.url),
+  "utf8",
+);
+const cryptoDepositMigration = await readFile(
+  new URL("../../../supabase/migrations/20261215100000_telegram_crypto_deposit_checkout.sql", import.meta.url),
+  "utf8",
+);
 
 const treasury = new Address(0, Buffer.alloc(32, 1));
 const sender = new Address(0, Buffer.alloc(32, 2));
@@ -281,6 +292,49 @@ test("USDT verification parses TEP-74 notifications to the resolved official Jet
     expected,
   ), null);
 });
+
+test("TON Connect settlement notifications include verified amount, asset, reference, and linked full transaction hash", () => {
+  for (const [asset, label] of [["ton", "TON Coin"], ["usdt_ton", "USDT"]] as const) {
+    const hash = asset === "ton" ? "a1".repeat(32) : "b2".repeat(32);
+    const message = notificationMessage({
+      payment_provider: "ton_connect",
+      asset,
+      amount_usd: 0.2,
+      crypto_amount_units: asset === "ton" ? "40000000" : "200000",
+      crypto_decimals: asset === "ton" ? 9 : 6,
+      numeric_reference: "76055576052",
+      transaction_id: `${hash}:0`,
+    }, "deposit-id");
+    assert.match(message, /Payment Successful!/);
+    assert.match(message, /Amount: \$0\.20/);
+    assert.match(message, new RegExp(`Asset: ${label}`));
+    assert.match(message, /76055576052/);
+    assert.match(message, new RegExp(`href="https://tonviewer\\.com/${hash}"`));
+    assert.match(message, new RegExp(`<code>${hash}</code>`));
+    assert.match(message, /Successfully credited/);
+  }
+});
+
+test("TON Connect notification builder rejects malformed transaction hashes", () => {
+  assert.throws(() => notificationMessage({
+    payment_provider: "ton_connect",
+    asset: "ton",
+    amount_usd: 0.2,
+    crypto_amount_units: "40000000",
+    crypto_decimals: 9,
+    numeric_reference: "76055576052",
+    transaction_id: "not-a-chain-hash:0",
+  }, "deposit-id"), /transaction hash is invalid/);
+});
+
+  test("settlement enqueues one notification atomically and outbox claims retry safely", () => {
+    assert.match(cryptoDepositMigration, /deposit_id uuid NOT NULL UNIQUE REFERENCES public\.advertiser_deposits/);
+    assert.match(tonConnectMigration, /INSERT INTO private\.telegram_crypto_deposit_notification_outbox[\s\S]*ON CONFLICT \(deposit_id\) DO NOTHING/);
+    assert.match(cryptoDepositMigration, /FOR UPDATE SKIP LOCKED/);
+    assert.match(cryptoDepositMigration, /status = 'delivered', delivered_at = now\(\)/);
+    assert.match(cryptoDepositMigration, /next_attempt_at = CASE WHEN attempts >= 10 THEN next_attempt_at/);
+    assert.match(cryptoDepositMigration, /status = CASE WHEN attempts >= 10 THEN 'dead_letter' ELSE 'pending' END/);
+  });
 
 test("TON deposit Telegram deep link and prompt preserve the 10-digit reference", () => {
   const url = telegramTonConnectDepositPageUrl(
