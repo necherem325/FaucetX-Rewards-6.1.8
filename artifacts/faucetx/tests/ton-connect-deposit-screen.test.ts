@@ -26,6 +26,21 @@ test("TON deposit details keeps the reference copy action without the explanator
   assert.match(screenSource, /Memo: \{quote\.memo\}/);
 });
 
+test("TON Connect deposit UI puts TON first and consolidates quote expiry with live conversion", () => {
+  assert.ok(screenSource.indexOf("['ton', 'TON Coin'") < screenSource.indexOf("['usdt_ton', 'USDT'"));
+  assert.match(screenSource, /const logo = value === 'ton' \? '\/coin-ton\.png' : '\/coin-usdt\.png'/);
+  assert.doesNotMatch(screenSource, /Separate payments|Verified payment quote/);
+  assert.equal((screenSource.match(/Quote expires/g) ?? []).length, 1);
+  assert.match(
+    screenSource,
+    /Live conversion estimate[\s\S]*Source: \{deposit\.ton_price\.provider[\s\S]*Quote expires \{new Date\(quote\.expires_at\)/,
+  );
+  assert.match(screenSource, /Verified payment amount: \{quote\.crypto_amount\}/);
+  assert.match(screenSource, /Treasury: \{deposit\.quote_treasury_address/);
+  assert.match(screenSource, /Memo: \{quote\.memo\}/);
+  assert.match(screenSource, /Payment instructions · TON Mainnet/);
+});
+
 test("connected wallet displays and copies the friendly address while retaining the raw wallet address", () => {
   assert.match(screenSource, /formatTonWalletAddress\(walletAddress\)/);
   assert.match(screenSource, /writeText\(friendlyWalletAddress\)/);

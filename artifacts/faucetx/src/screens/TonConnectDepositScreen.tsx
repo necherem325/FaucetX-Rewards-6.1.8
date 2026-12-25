@@ -569,16 +569,16 @@ export function TonConnectDepositScreen({ referenceId }: { referenceId: string }
         </section>
 
         <section className="mb-4 rounded-3xl border border-white/10 bg-white/[0.04] p-5">
-          <div className="mb-4 flex items-center justify-between">
+          <div className="mb-4">
             <h2 className="font-bold">Choose payment asset</h2>
-            <span className="text-xs text-white/40">Separate payments</span>
           </div>
           <div className="grid grid-cols-2 gap-3">
             {([
-              ['usdt_ton', 'USDT', 'Official Jetton · TON'],
               ['ton', 'TON Coin', 'Native TON'],
+              ['usdt_ton', 'USDT', 'Official Jetton · TON'],
             ] as const).map(([value, name, subtitle]) => {
               const enabled = value === 'usdt_ton' ? deposit.usdt_enabled : deposit.ton_enabled;
+              const logo = value === 'ton' ? '/coin-ton.png' : '/coin-usdt.png';
               return (
                 <button
                   type="button"
@@ -595,11 +595,14 @@ export function TonConnectDepositScreen({ referenceId }: { referenceId: string }
                       : 'border-white/10 bg-black/10'
                   } disabled:cursor-not-allowed disabled:opacity-45`}
                 >
-                  <span className="flex items-center justify-between">
-                    <span className="font-bold">{name}</span>
+                  <span className="flex items-center justify-between gap-2">
+                    <span className="flex min-w-0 items-center gap-3">
+                      <img src={logo} alt="" aria-hidden="true" className="h-9 w-9 shrink-0 rounded-full object-contain" />
+                      <span className="font-bold">{name}</span>
+                    </span>
                     {asset === value && <CheckCircle2 className="h-4 w-4 text-violet-200" />}
                   </span>
-                  <span className="mt-1 block text-xs text-white/45">{subtitle}</span>
+                  <span className="mt-2 block text-xs text-white/45">{subtitle}</span>
                   {!enabled && <span className="mt-2 block text-[11px] text-amber-200/70">Not enabled</span>}
                 </button>
               );
@@ -643,35 +646,15 @@ export function TonConnectDepositScreen({ referenceId }: { referenceId: string }
             </p>
             {asset === 'ton' && deposit.ton_price && (
               <p className="mt-1 text-[11px] text-white/30">
-                Source: {deposit.ton_price.provider} · Updated {new Date(deposit.ton_price.quoted_at).toLocaleTimeString()}
+                Source: {deposit.ton_price.provider.toLowerCase() === 'coingecko' ? 'CoinGecko' : deposit.ton_price.provider} · Updated {new Date(deposit.ton_price.quoted_at).toLocaleTimeString()}
               </p>
             )}
-          </div>
-          {quote && (
-            <div className="mt-4 rounded-2xl border border-violet-300/20 bg-violet-300/[0.06] p-4">
-              <div className="flex items-center justify-between gap-4 text-sm">
-                <span className="text-white/50">Verified payment quote</span>
-                <span className="font-bold">{quote.crypto_amount} {quote.asset === 'usdt_ton' ? 'USDT' : 'TON'}</span>
-              </div>
-              <p className="mt-2 text-xs text-white/45">
-                {money(quote.amount_usd)} at {money(quote.usd_per_coin)} per {quote.asset === 'usdt_ton' ? 'USDT' : 'TON'}
-              </p>
+            {quote && (
               <p className="mt-1 flex items-center gap-1 text-xs text-amber-200/75">
                 <Clock3 className="h-3 w-3" /> Quote expires {new Date(quote.expires_at).toLocaleTimeString()}
               </p>
-              <div className="mt-3 border-t border-white/10 pt-3">
-                <p className="text-xs font-semibold text-white/55">Payment instructions · TON Mainnet</p>
-                {(deposit.quote_treasury_address || deposit.treasury_address) && (
-                  <p className="mt-2 break-all text-xs text-white/45">
-                    Treasury: {deposit.quote_treasury_address ?? deposit.treasury_address}
-                  </p>
-                )}
-                <p className="mt-2 break-all font-mono text-xs text-violet-100/75">
-                  Memo: {quote.memo}
-                </p>
-              </div>
-            </div>
-          )}
+            )}
+          </div>
         </section>
 
         <section className="mb-4 rounded-3xl border border-white/10 bg-white/[0.04] p-5">
@@ -694,6 +677,25 @@ export function TonConnectDepositScreen({ referenceId }: { referenceId: string }
               <Copy className="h-4 w-4" />
             </button>
           </div>
+          {quote && (
+            <div className="mt-4 rounded-2xl border border-violet-300/20 bg-violet-300/[0.06] p-4">
+              <p className="text-xs font-semibold text-white/55">Payment instructions · TON Mainnet</p>
+              <p className="mt-2 text-sm font-bold text-violet-100">
+                Verified payment amount: {quote.crypto_amount} {quote.asset === 'usdt_ton' ? 'USDT' : 'TON'}
+              </p>
+              <p className="mt-1 text-xs text-white/45">
+                {money(quote.amount_usd)} at {money(quote.usd_per_coin)} per {quote.asset === 'usdt_ton' ? 'USDT' : 'TON'}
+              </p>
+              {(deposit.quote_treasury_address || deposit.treasury_address) && (
+                <p className="mt-2 break-all text-xs text-white/45">
+                  Treasury: {deposit.quote_treasury_address ?? deposit.treasury_address}
+                </p>
+              )}
+              <p className="mt-2 break-all font-mono text-xs text-violet-100/75">
+                Memo: {quote.memo}
+              </p>
+            </div>
+          )}
           {deposit.payment_transaction_id && (
             <p className="mt-3 break-all text-xs text-white/45">Transaction: {deposit.payment_transaction_id}</p>
           )}
