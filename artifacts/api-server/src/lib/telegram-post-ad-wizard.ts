@@ -1,9 +1,18 @@
 import { Buffer } from "node:buffer";
 import type { SupabaseClient } from "@supabase/supabase-js";
-import { downloadTelegramFile, sendTelegramMessage } from "./telegram-bot.js";
+import {
+  deleteTelegramMessage,
+  downloadTelegramFile,
+  sendTelegramMessage,
+  sendTelegramMessageWithId,
+} from "./telegram-bot.js";
 import { getAdminClient } from "./supabaseAdmin.js";
 import { telegramAdvertiserMenu } from "./telegram-advertiser-menu.js";
 import { telegramBotAdminState } from "./telegram-bot-admin-mode.js";
+import {
+  cleanupTelegramWizardMessages,
+  trackTelegramWizardPrompt,
+} from "./telegram-wizard-messages.js";
 
 type JsonRecord = Record<string, unknown>;
 type WizardStep =
@@ -24,6 +33,7 @@ type Wizard = {
   step: WizardStep;
   draft: JsonRecord;
   version: number;
+  setup_prompt_message_id?: number | null;
   status: string;
   expires_at: string;
   admin_test_mode?: boolean;
@@ -32,6 +42,7 @@ type Wizard = {
 
 type TelegramPhoto = { file_id: string; file_size?: number };
 type TelegramPostAdMessage = {
+  message_id?: number;
   text?: string;
   photo?: TelegramPhoto[];
   chat: { id: number; type: string };
@@ -305,7 +316,7 @@ async function activeWizard(
   telegramId: number,
 ): Promise<Wizard | null> {
   const { data, error } = await linked.admin.from("telegram_advertiser_wizards")
-    .select("id,profile_id,telegram_user_id,step,draft,version,status,admin_test_mode,bot_admin_mode_snapshot")
+    .select("id,profile_id,telegram_user_id,step,draft,version,status,admin_test_mode,bot_admin_mode_snapshot,setup_prompt_message_id")
     .eq("profile_id", linked.profileId)
     .eq("telegram_user_id", telegramId)
     .eq("campaign_type", "post_ad")
@@ -345,18 +356,24 @@ async function showWizard(
   chatId: number,
   wizard: Wizard,
   prefix = "",
+  responseMessageId?: number,
 ): Promise<void> {
-  if (wizard.step === "review") {
-    await sendTelegramMessage(
-      chatId,
-        `${prefix}${telegramPostAdWizardSummary(wizard.draft, Boolean(wizard.admin_test_mode))}`,
-      { replyMarkup: reviewMarkup(wizard) },
-    );
-    return;
-  }
-  await sendTelegramMessage(chatId, prompt(wizard, prefix), {
-    replyMarkup: stepMarkup(wizard.step),
-  });
+  await cleanupTelegramWizardMessages(
+    chatId,
+    wizard.setup_prompt_message_id,
+    responseMessageId,
+    deleteTelegramMessage,
+  );
+  const text = wizard.step === "review"
+    ? `${prefix}${telegramPostAdWizardSummary(wizard.draft, Boolean(wizard.admin_test_mode))}`
+    : prompt(wizard, prefix);
+  const sent = await sendTelegramMessageWithId(
+    chatId,
+    text,
+    { replyMarkup: wizard.step === "review" ? reviewMarkup(wizard) : stepMarkup(wizard.step) },
+  );
+  if (!sent) throw new Error("Unable to send the next Post Ad setup question.");
+  await trackTelegramWizardPrompt(getAdminClient(), wizard.id, wizard.version, sent.message_id);
 }
 
 async function startWizard(
@@ -397,11 +414,13 @@ async function startWizard(
     admin_test_mode: linked.testMode,
     bot_admin_mode_snapshot: linked.testMode,
   };
-  await sendTelegramMessage(
+  const sent = await sendTelegramMessageWithId(
     chatId,
     `<b>📄 Create a Post Ad in Telegram</b>\n\n<i>Your progress is saved as you go. Use Back to revisit details, or Cancel to stop without submitting.</i>\n\n${prompt(wizard)}`,
     { replyMarkup: stepMarkup(wizard.step) },
   );
+  if (!sent) throw new Error("Unable to send the Post Ad setup question.");
+  await trackTelegramWizardPrompt(linked.admin, wizard.id, wizard.version, sent.message_id);
 }
 
 async function cancelWizard(
@@ -409,6 +428,7 @@ async function cancelWizard(
   telegramId: number,
   linked: WizardIdentity,
   wizard: Wizard,
+  responseMessageId?: number,
 ): Promise<void> {
   const { error } = await linked.admin.rpc("cancel_telegram_post_ad_wizard", {
     p_profile_id: linked.profileId,
@@ -416,6 +436,12 @@ async function cancelWizard(
     p_wizard_id: wizard.id,
   });
   if (error) throw new Error("Unable to cancel your Post Ad draft.");
+  await cleanupTelegramWizardMessages(
+    chatId,
+    wizard.setup_prompt_message_id,
+    responseMessageId,
+    deleteTelegramMessage,
+  );
   const menu = telegramAdvertiserMenu("📊 Ads");
   await sendTelegramMessage(
     chatId,
@@ -430,15 +456,22 @@ async function handleText(
   text: string,
   linked: WizardIdentity,
   wizard: Wizard,
+  responseMessageId?: number,
 ): Promise<boolean> {
   const input = text.trim();
   const command = input.split(/\s+/, 1)[0]?.toLowerCase().split("@")[0];
-  if (
-    input === "🏠 Home" || NAVIGATION.has(input) ||
-    command === "/start" || command === "/balance"
-  ) return false;
+  if (input === "🏠 Home") {
+    await cleanupTelegramWizardMessages(
+      chatId,
+      wizard.setup_prompt_message_id,
+      responseMessageId,
+      deleteTelegramMessage,
+    );
+    return false;
+  }
+  if (NAVIGATION.has(input) || command === "/start" || command === "/balance") return false;
   if (input === "❌ Cancel" || input.toLowerCase() === "/cancel") {
-    await cancelWizard(chatId, telegramId, linked, wizard);
+    await cancelWizard(chatId, telegramId, linked, wizard, responseMessageId);
     return true;
   }
   if (input === "🔙 Back" || input.toLowerCase() === "/back") {
@@ -458,7 +491,7 @@ async function handleText(
       previous,
       wizard.draft,
     );
-    await showWizard(chatId, saved, "<b>↩️ Previous details are preserved.</b>\n\n");
+    await showWizard(chatId, saved, "<b>↩️ Previous details are preserved.</b>\n\n", responseMessageId);
     return true;
   }
   if (wizard.step === "review") {
@@ -467,10 +500,10 @@ async function handleText(
   }
   const parsed = parseTelegramPostAdWizardInput(wizard.step, input);
   if (typeof parsed === "string") {
-    await sendTelegramMessage(
+    await showWizard(
       chatId,
-      `<b>⚠️ Please check this entry</b>\n\n<i>${escapeHtml(parsed)}</i>\n\n${prompt(wizard)}`,
-      { replyMarkup: stepMarkup(wizard.step) },
+      wizard,
+      `<b>⚠️ Please check this entry</b>\n\n<i>${escapeHtml(parsed)}</i>\n\n`,
     );
     return true;
   }
@@ -480,7 +513,7 @@ async function handleText(
   }
   const next = STEPS[STEPS.indexOf(wizard.step) + 1]!;
   const saved = await saveWizard(linked, telegramId, wizard, next, draft);
-  await showWizard(chatId, saved);
+  await showWizard(chatId, saved, "", responseMessageId);
   return true;
 }
 
@@ -490,27 +523,22 @@ async function handlePhoto(
   photos: TelegramPhoto[],
   linked: WizardIdentity,
   wizard: Wizard,
+  responseMessageId?: number,
 ): Promise<boolean> {
   if (wizard.step !== "post_image") return false;
   const photo = photos.at(-1);
   if (!photo?.file_id || (photo.file_size !== undefined && photo.file_size > 5_242_880)) {
-    await sendTelegramMessage(chatId, "Please upload an image no larger than 5 MB, or choose Skip Image.", {
-      replyMarkup: stepMarkup(wizard.step),
-    });
+    await showWizard(chatId, wizard, "<b>⚠️ Please upload an image no larger than 5 MB, or choose Skip Image.</b>\n\n");
     return true;
   }
   const bytes = await downloadTelegramFile(photo.file_id);
   if (!bytes || bytes.byteLength === 0 || bytes.byteLength > 5_242_880) {
-    await sendTelegramMessage(chatId, "The image could not be downloaded or exceeds 5 MB. Please try another image.", {
-      replyMarkup: stepMarkup(wizard.step),
-    });
+    await showWizard(chatId, wizard, "<b>⚠️ The image could not be downloaded or exceeds 5 MB. Please try another image.</b>\n\n");
     return true;
   }
   const signature = detectTelegramPostAdImageFormat(bytes);
   if (!signature) {
-    await sendTelegramMessage(chatId, "Only valid PNG, JPEG, or WebP images are supported.", {
-      replyMarkup: stepMarkup(wizard.step),
-    });
+    await showWizard(chatId, wizard, "<b>⚠️ Only valid PNG, JPEG, or WebP images are supported.</b>\n\n");
     return true;
   }
   const path = `${linked.profileId}/post-ad/${wizard.id}.${signature.ext}`;
@@ -528,7 +556,7 @@ async function handlePhoto(
     STEPS[STEPS.indexOf(wizard.step) + 1]!,
     { ...wizard.draft, post_image_url: data.publicUrl },
   );
-  await showWizard(chatId, saved, "<b>✅ Image uploaded.</b>\n\n");
+  await showWizard(chatId, saved, "<b>✅ Image uploaded.</b>\n\n", responseMessageId);
   return true;
 }
 
@@ -553,9 +581,18 @@ export async function handleTelegramPostAdWizardMessage(
   const wizard = await activeWizard(linked, telegramId);
   if (!wizard) return false;
   if (message.photo?.length) {
-    return await handlePhoto(message.chat.id, telegramId, message.photo, linked, wizard);
+    return await handlePhoto(message.chat.id, telegramId, message.photo, linked, wizard, message.message_id);
   }
-  return await handleText(message.chat.id, telegramId, text, linked, wizard);
+  if (text === "🏠 Home") {
+    await cleanupTelegramWizardMessages(
+      message.chat.id,
+      wizard.setup_prompt_message_id,
+      message.message_id,
+      deleteTelegramMessage,
+    );
+    return false;
+  }
+  return await handleText(message.chat.id, telegramId, text, linked, wizard, message.message_id);
 }
 
 async function showSubmission(
@@ -638,7 +675,7 @@ export async function handleTelegramPostAdWizardCallback(
     return true;
   }
   const { data: row, error } = await linked.admin.from("telegram_advertiser_wizards")
-    .select("id,profile_id,telegram_user_id,step,draft,version,status,expires_at,admin_test_mode,bot_admin_mode_snapshot")
+    .select("id,profile_id,telegram_user_id,step,draft,version,status,expires_at,admin_test_mode,bot_admin_mode_snapshot,setup_prompt_message_id")
     .eq("id", wizardId)
     .eq("profile_id", linked.profileId)
     .eq("telegram_user_id", callback.from.id)

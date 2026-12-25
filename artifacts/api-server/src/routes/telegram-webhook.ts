@@ -2350,7 +2350,13 @@ router.post("/telegram/webhook", async (req, res) => {
           res.json({ ok: true });
           return;
         }
-        if (await handleTelegramAdvertiserWizard(message.chat.id, message.from!.id, messageText, requestId)) {
+        if (await handleTelegramAdvertiserWizard(
+          message.chat.id,
+          message.from!.id,
+          messageText,
+          requestId,
+          message.message_id,
+        )) {
           res.json({ ok: true });
           return;
         }

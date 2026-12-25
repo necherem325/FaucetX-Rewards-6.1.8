@@ -3,6 +3,9 @@ const BASE_URL = `https://api.telegram.org/bot${BOT_TOKEN}`;
 
 type InlineKeyboardMarkup = { inline_keyboard: Array<Array<Record<string, unknown>>> };
 type ReplyKeyboardMarkup = { keyboard: string[][]; resize_keyboard: true; is_persistent: true };
+export type TelegramMessageOptions = {
+  replyMarkup?: InlineKeyboardMarkup | ReplyKeyboardMarkup;
+};
 
 export async function createTelegramStarsInvoiceLink(
   body: Record<string, unknown>,
@@ -79,7 +82,7 @@ async function telegramRequest<T>(method: string, body: Record<string, unknown>)
 export async function sendTelegramMessage(
   chatId: number | string,
   text: string,
-  options: { replyMarkup?: InlineKeyboardMarkup | ReplyKeyboardMarkup } = {},
+  options: TelegramMessageOptions = {},
 ): Promise<boolean> {
   return (await telegramRequest("sendMessage", {
     chat_id: chatId,
@@ -146,7 +149,7 @@ export async function sendTelegramCampaignMessage(
 export async function sendTelegramMessageWithId(
   chatId: number | string,
   text: string,
-  options: { replyMarkup?: InlineKeyboardMarkup | ReplyKeyboardMarkup } = {},
+  options: TelegramMessageOptions = {},
 ): Promise<{ message_id: number } | null> {
   return await telegramRequest<{ message_id: number }>("sendMessage", {
     chat_id: chatId,
@@ -155,6 +158,83 @@ export async function sendTelegramMessageWithId(
     disable_web_page_preview: true,
     ...(options.replyMarkup ? { reply_markup: options.replyMarkup } : {}),
   });
+}
+
+export async function sendTelegramCampaignMessageWithId(
+  chatId: number | string,
+  text: string,
+  options: TelegramMessageOptions = {},
+): Promise<{ message_id: number }> {
+  const action = "sendMessage";
+  if (!BOT_TOKEN) {
+    throw Object.assign(new Error("Telegram bot is not configured."), {
+      stage: "telegram_message_delivery",
+      action,
+    });
+  }
+  let response: Response;
+  try {
+    response = await fetch(`${BASE_URL}/${action}`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        chat_id: chatId,
+        text,
+        parse_mode: "HTML",
+        disable_web_page_preview: true,
+        ...(options.replyMarkup ? { reply_markup: options.replyMarkup } : {}),
+      }),
+      signal: AbortSignal.timeout(8_000),
+    });
+  } catch {
+    throw Object.assign(new Error("Telegram API request failed."), {
+      stage: "telegram_message_delivery",
+      action,
+    });
+  }
+  const payload = await response.json().catch(() => null) as {
+    ok?: boolean;
+    result?: { message_id?: number };
+    description?: string;
+  } | null;
+  if (!response.ok || payload?.ok !== true ||
+      !Number.isSafeInteger(payload.result?.message_id)) {
+    const description = typeof payload?.description === "string"
+      ? payload.description.slice(0, 500)
+      : undefined;
+    throw Object.assign(
+      new Error(description ?? `Telegram API request failed (${response.status}).`),
+      {
+        status: response.status,
+        stage: "telegram_message_delivery",
+        action,
+        ...(description ? { telegram_description: description } : {}),
+      },
+    );
+  }
+  return { message_id: payload.result!.message_id! };
+}
+
+export async function deleteTelegramMessage(
+  chatId: number | string,
+  messageId: number,
+): Promise<boolean> {
+  if (!BOT_TOKEN || !Number.isSafeInteger(messageId) || messageId <= 0) return false;
+  try {
+    const response = await fetch(`${BASE_URL}/deleteMessage`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ chat_id: chatId, message_id: messageId }),
+      signal: AbortSignal.timeout(4_000),
+    });
+    const payload = await response.json().catch(() => null) as {
+      ok?: boolean;
+      result?: boolean;
+    } | null;
+    return response.ok && payload?.ok === true && payload.result === true;
+  } catch {
+    return false;
+  }
 }
 
 export async function sendTelegramPhoto(

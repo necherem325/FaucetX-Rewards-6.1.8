@@ -21,6 +21,7 @@ import {
   minimumCampaignBudgetMessage,
 } from "../src/lib/telegram-advertiser-format.ts";
 import { handleTelegramAdvertiserCampaignCallback } from "../src/lib/telegram-advertiser-callback.ts";
+import { cleanupTelegramWizardMessages } from "../src/lib/telegram-wizard-messages.ts";
 import { parseTelegramBotLink } from "../../../supabase/functions/_shared/telegram-bot-campaign.ts";
 
 test("campaign wizard validates destination, budget, retention and targeting inputs", () => {
@@ -118,6 +119,33 @@ test("optional wizard skips save explicit no-retention and unrestricted targetin
   assert.deepEqual(skippedTelegramAdvertiserDraft("expires_at", { expires_at: "2027-01-01" }), { expires_at: null });
   assert.deepEqual(skippedTelegramAdvertiserDraft("daily_budget_usd", { daily_budget_usd: 2 }), { daily_budget_usd: null });
   assert.equal(skippedTelegramAdvertiserDraft("title", {}), null);
+});
+
+test("campaign wizard cleanup deletes only tracked prompt and answer and continues after Telegram refuses deletion", async () => {
+  const deleted: number[] = [];
+  await cleanupTelegramWizardMessages(
+    123,
+    456,
+    789,
+    async (_chatId, messageId) => {
+      deleted.push(messageId);
+      if (messageId === 456) throw new Error("message is no longer deletable");
+      return true;
+    },
+  );
+  assert.deepEqual(deleted, [456, 789]);
+
+  const duplicate: number[] = [];
+  await cleanupTelegramWizardMessages(
+    123,
+    456,
+    456,
+    async (_chatId, messageId) => {
+      duplicate.push(messageId);
+      return true;
+    },
+  );
+  assert.deepEqual(duplicate, [456]);
 });
 
 test("Skip callbacks are compact and reject malformed or unknown actions", () => {
