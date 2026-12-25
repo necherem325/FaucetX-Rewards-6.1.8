@@ -204,9 +204,11 @@ the Stars migration in isolation.
 
 Dual-asset TON Connect deposits require
 `20261222100000_ton_connect_dual_asset_deposits.sql`,
-`20261223100000_telegram_ton_connect_deposit_amount_entry.sql`, and the
+`20261223100000_telegram_ton_connect_deposit_amount_entry.sql`, and
+`20261225080000_repair_ton_connect_payment_status_details.sql`, plus the
 server-side TON Center credential listed above. Vercel Cron is intentionally
-not configured.
+not configured; use the external one-minute schedule documented in
+[TON_CONNECT_DEPOSITS.md](./docs/TON_CONNECT_DEPOSITS.md).
 Use a trusted external scheduler to call
 `GET /api/internal/ton-connect/verify` every minute with
 `Authorization: Bearer <CRON_SECRET>`; see

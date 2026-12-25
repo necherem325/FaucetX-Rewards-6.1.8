@@ -57,6 +57,7 @@ type Deposit = {
   quote_expires_at: string | null;
   attempt_id: string | null;
   attempt_status: string | null;
+  attempt_submitted_at: string | null;
   attempt_sender_wallet: string | null;
   payment_asset: Asset | null;
   payment_amount_units: string | number | null;
@@ -65,6 +66,7 @@ type Deposit = {
   payment_sender_wallet: string | null;
   payment_transaction_id: string | null;
   payment_status: string | null;
+  finality_delay_seconds: number;
 };
 type ApiRecord = Record<string, unknown>;
 
@@ -177,6 +179,7 @@ export function TonConnectDepositScreen({ referenceId }: { referenceId: string }
   const [amountInput, setAmountInput] = useState('');
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
+  const [statusUnavailable, setStatusUnavailable] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [quoteRefreshRevision, setQuoteRefreshRevision] = useState(0);
@@ -199,6 +202,10 @@ export function TonConnectDepositScreen({ referenceId }: { referenceId: string }
       typeof row['status'] !== 'string'
     ) throw new Error('Deposit details are invalid.');
     const saved = row as unknown as Deposit;
+    setStatusUnavailable(false);
+    setError((current) => current === 'Payment status is temporarily unavailable. Your deposit remains protected.'
+      ? null
+      : current);
     setDeposit(saved);
     if (initial) {
       setAmountInput(Number(saved.amount_usd).toFixed(2));
@@ -240,7 +247,10 @@ export function TonConnectDepositScreen({ referenceId }: { referenceId: string }
     const interval = window.setInterval(() => {
       if (active) {
         void loadDeposit().catch(() => {
-          if (active) setError('Payment status is temporarily unavailable. Your deposit remains protected.');
+          if (active) {
+            setStatusUnavailable(true);
+            setError('Payment status is temporarily unavailable. Your deposit remains protected.');
+          }
         });
       }
     }, 10_000);
@@ -352,19 +362,28 @@ export function TonConnectDepositScreen({ referenceId }: { referenceId: string }
     !activeAttempt &&
     !busy,
   );
-  const statusText = deposit?.status === 'confirmed'
-    ? 'Deposit successful'
-    : deposit?.status === 'expired'
-      ? 'Deposit expired'
-      : deposit?.payment_status === 'underpaid'
-        ? 'Underpaid — awaiting review'
-        : deposit?.payment_status === 'excess_review'
-          ? 'Payment detected — excess payment review'
-          : activeAttempt
-            ? deposit?.attempt_status === 'submitted'
-              ? 'Transaction submitted — waiting for independent verification'
-              : 'Payment attempt pending — verify before retrying'
-            : 'Awaiting payment';
+  const submittedAt = deposit?.attempt_submitted_at
+    ? Date.parse(deposit.attempt_submitted_at)
+    : Number.NaN;
+  const withinFinalityDelay = Number.isFinite(submittedAt) &&
+    Date.now() - submittedAt < (deposit?.finality_delay_seconds ?? 0) * 1000;
+  const statusText = deposit?.payment_status === 'underpaid'
+    ? 'Underpaid — awaiting review'
+    : deposit?.payment_status === 'excess_review'
+      ? 'Excess payment — awaiting review'
+      : deposit?.status === 'confirmed'
+        ? 'Advertising Balance credited'
+        : deposit?.status === 'expired'
+          ? 'Deposit expired'
+          : activeAttempt && statusUnavailable
+            ? 'Verification temporarily unavailable'
+            : deposit?.attempt_status === 'payment_detected' || withinFinalityDelay
+              ? 'Awaiting blockchain finality'
+              : deposit?.attempt_status === 'verifying' || deposit?.attempt_status === 'submitted'
+                ? 'Verification in progress'
+                : activeAttempt
+                  ? 'Transaction submitted — waiting for independent verification'
+                  : 'Awaiting payment';
 
   async function createAttemptAndPay() {
     if (!session?.access_token || !deposit || !quote || !walletAddress || !canPay) return;
@@ -451,7 +470,7 @@ export function TonConnectDepositScreen({ referenceId }: { referenceId: string }
         ? verification['settled']
         : 0;
       setNotice(settled > 0
-        ? 'Payment verified. Your Advertising Balance is being updated.'
+        ? 'Payment verified. Your Advertising Balance has been credited.'
         : 'No final, matching payment was found yet. Your deposit remains pending and will continue to be monitored.');
       await loadDeposit();
     } catch (verifyError) {

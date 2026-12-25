@@ -14,6 +14,10 @@ const addressHelperSource = await readFile(
   new URL("../src/lib/tonWalletAddress.ts", import.meta.url),
   "utf8",
 );
+const depositStatusMigration = await readFile(
+  new URL("../../../supabase/migrations/20261225080000_repair_ton_connect_payment_status_details.sql", import.meta.url),
+  "utf8",
+);
 
 test("TON deposit details keeps the reference copy action without the explanatory paragraph", () => {
   assert.doesNotMatch(
@@ -39,6 +43,24 @@ test("TON Connect deposit UI puts TON first and consolidates quote expiry with l
   assert.match(screenSource, /Treasury: \{deposit\.quote_treasury_address/);
   assert.match(screenSource, /Memo: \{quote\.memo\}/);
   assert.match(screenSource, /Payment instructions · TON Mainnet/);
+});
+
+test("TON Connect deposit status reflects finality, verification availability, review, and credit", () => {
+  assert.match(screenSource, /attempt_submitted_at: string \| null/);
+  assert.match(screenSource, /Awaiting blockchain finality/);
+  assert.match(screenSource, /Verification in progress/);
+  assert.match(screenSource, /Verification temporarily unavailable/);
+  assert.match(screenSource, /Underpaid — awaiting review/);
+  assert.match(screenSource, /Excess payment — awaiting review/);
+  assert.match(screenSource, /Advertising Balance credited/);
+});
+
+test("TON Connect deposit details include the latest underpayment transaction status", () => {
+  assert.match(
+    depositStatusMigration,
+    /FROM private\.ton_connect_payment_transactions\s+WHERE deposit_id = p_deposit_id\s+ORDER BY created_at DESC LIMIT 1;/,
+  );
+  assert.match(depositStatusMigration, /'attempt_submitted_at', v_attempt\.submitted_at/);
 });
 
 test("connected wallet displays and copies the friendly address while retaining the raw wallet address", () => {

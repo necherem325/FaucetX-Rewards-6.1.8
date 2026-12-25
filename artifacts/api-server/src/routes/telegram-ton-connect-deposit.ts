@@ -348,6 +348,7 @@ router.get("/ad-deposit/ton-connect/:depositId", async (req: Request, res: Respo
         ...tonConnectDepositDetailsForMiniApp(deposit),
         treasury_address: treasuryAddress,
         usdt_jetton_master: TON_USDT_JETTON_MASTER,
+        finality_delay_seconds: TON_FINALITY_DELAY_SECONDS,
         ton_price: tonPrice,
         ton_price_unavailable: priceUnavailable,
       },

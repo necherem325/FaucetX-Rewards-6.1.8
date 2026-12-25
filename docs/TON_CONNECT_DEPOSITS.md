@@ -15,9 +15,10 @@ end-to-end production checks have been completed.
 Apply the full Supabase migration history, including
 `supabase/migrations/20261222100000_ton_connect_dual_asset_deposits.sql`,
 `supabase/migrations/20261223100000_telegram_ton_connect_deposit_amount_entry.sql`,
-before deploying the API and frontend. The migration reuses
-`advertiser_deposits`, stores quote/attempt/chain records in the private schema,
-and grants settlement RPC access only to `service_role`. It does not reset
+and `supabase/migrations/20261225080000_repair_ton_connect_payment_status_details.sql`
+before deploying the API and frontend. The migrations reuse
+`advertiser_deposits`, store quote/attempt/chain records in the private schema,
+and grant settlement RPC access only to `service_role`. They do not reset
 balances or alter the existing NOWPayments, FaucetPay, or Telegram Stars
 settlement flows.
 
@@ -54,11 +55,31 @@ valid source data for at most 30 seconds and rejects source data older than
 returns a valid fresh price, quote creation fails with a provider error.
 
 Vercel Hobby scheduling is not used. Configure a trusted external scheduler to
-call `GET https://<production-api-host>/api/internal/ton-connect/verify` every
+call the API deployment's
+`GET https://<production-api-host>/api/internal/ton-connect/verify` every
 minute in UTC, over HTTPS, with
-`Authorization: Bearer <CRON_SECRET>`. Store the same secret in Vercel's
-server-only environment and the scheduler's secret store; never put it in a
-query string or log request headers.
+`Authorization: Bearer <CRON_SECRET>`. The root Vercel rewrite sends `/api/*`
+to `api/[...path].js`, which loads the API server's Vercel build; Express mounts
+the TON Connect router under `/api`, so this is the complete route path.
+
+For cron-job.org, configure a job with:
+
+- URL: `https://<production-api-host>/api/internal/ton-connect/verify`
+- Request method: `GET`
+- Schedule: every 1 minute (UTC)
+- Header name: `Authorization`
+- Header value: `Bearer <CRON_SECRET>`, injected from the scheduler's protected
+  secret store.
+- Timeout: at most 60 seconds; prevent overlapping executions if available.
+
+Set `<production-api-host>` to the hostname that serves the API Vercel
+function, not an unrelated frontend-only deployment. Store the same
+`CRON_SECRET` in the API deployment's server-only environment and the
+scheduler's secret store; never put it in a query string or log request
+headers. An authenticated test must return HTTP 200 before the job is
+considered operational. HTTP 401 means the header secret differs; HTTP 503
+means the server secret or a required backend dependency is unavailable; HTTP
+404 means this hostname/deployment does not serve the worker route.
 
 One-minute polling is the recommended cadence for transaction monitoring and
 pending-order recovery. The same worker verifies pending/recently expired
@@ -73,8 +94,8 @@ Retry network failures, timeouts, and HTTP 5xx responses with bounded backoff.
 Do not retry 401 responses; fix the secret configuration. A missing
 `CRON_SECRET` returns 503, and an invalid bearer secret returns 401. Provider
 errors fail closed without settlement; the next scheduled run can retry.
-Confirm an authorized run returns HTTP 200 before treating monitoring as
-operational.
+Confirm authorized runs return HTTP 200 with a `verification` summary before
+treating monitoring as operational.
 
 ## Frontend manifest and treasury
 
