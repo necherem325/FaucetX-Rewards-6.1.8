@@ -1,6 +1,6 @@
 BEGIN;
 
-SELECT plan(24);
+SELECT plan(26);
 
 SET LOCAL ROLE postgres;
 INSERT INTO auth.users (id) VALUES
@@ -14,6 +14,47 @@ VALUES ('00000000-0000-0000-0000-000000009701', 0.05, 'active');
 UPDATE public.platform_settings
 SET minimum_campaign_budget_usd = 0.10, exchange_rate_fcx_usd = 0.001
 WHERE id = 1;
+
+SELECT is(
+  (
+    SELECT count(*)::integer
+    FROM information_schema.columns
+    WHERE table_schema = 'public'
+      AND table_name = 'campaigns'
+      AND column_name = ANY (ARRAY[
+        'post_image_url',
+        'post_ad_reward_fcx',
+        'post_ad_view_seconds',
+        'post_ad_duration_days',
+        'post_ad_max_views',
+        'post_ad_view_cost_usd',
+        'post_ad_refunded_usd'
+      ])
+  ),
+  7,
+  'all seven Post Ad campaign columns are installed'
+);
+SELECT is(
+  (
+    SELECT count(*)::integer
+    FROM public.campaigns AS c
+    WHERE NOT (
+      (c.post_ad_reward_fcx IS NULL AND c.post_ad_view_seconds IS NULL
+        AND c.post_ad_duration_days IS NULL AND c.post_ad_max_views IS NULL
+        AND c.post_ad_view_cost_usd IS NULL)
+      OR (c.post_ad_reward_fcx > 0 AND c.budget > 0
+        AND c.spent >= 0 AND c.spent <= c.budget
+        AND c.completions >= 0 AND c.completions <= c.post_ad_max_views
+        AND c.post_ad_refunded_usd BETWEEN 0 AND c.budget - c.spent
+        AND c.post_ad_view_seconds BETWEEN 5 AND 3600
+        AND c.post_ad_duration_days BETWEEN 1 AND 90
+        AND c.post_ad_max_views > 0 AND c.post_ad_view_cost_usd > 0)
+    )
+  ),
+  0,
+  'all existing campaign records satisfy the Post Ad field constraint'
+);
+
 CREATE TEMP TABLE post_ad_wizard_test_state (
   wizard_id uuid PRIMARY KEY,
   version integer NOT NULL DEFAULT 0,

@@ -890,10 +890,12 @@ export async function handleTelegramPostAdWizardCallback(
         console.error("Telegram Post Ad submission RPC failed", {
           rpc: submitRpc,
           database_error_code: submitError.code ?? "unknown",
+          database_error_message: submitError.message,
+          database_error_details: submitError.details ?? null,
         });
         throw new Error("Unable to confirm Post Ad submission. Check My Ads before retrying.");
       }
-      if (!isRecord(result)) {
+    if (!isRecord(result)) {
       throw new Error("Unable to confirm Post Ad submission. Check My Ads before retrying.");
     }
     await showSubmission(chat.id, result, wizard);
