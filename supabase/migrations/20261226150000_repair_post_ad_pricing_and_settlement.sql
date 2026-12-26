@@ -1,10 +1,27 @@
 BEGIN;
 
+CREATE SCHEMA IF NOT EXISTS private;
+CREATE TABLE IF NOT EXISTS private.post_ad_financial_ledger (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  campaign_id uuid NOT NULL REFERENCES public.campaigns(id) ON DELETE RESTRICT,
+  task_id uuid NOT NULL REFERENCES public.sponsored_tasks(id) ON DELETE RESTRICT,
+  advertiser_id uuid NOT NULL REFERENCES public.advertisers(id) ON DELETE RESTRICT,
+  entry_type text NOT NULL CHECK (entry_type IN ('reservation', 'view_reward', 'refund')),
+  amount_usd numeric(20,8) NOT NULL CHECK (amount_usd > 0),
+  reference_id uuid,
+  idempotency_key text NOT NULL UNIQUE,
+  metadata jsonb NOT NULL DEFAULT '{}'::jsonb,
+  created_at timestamptz NOT NULL DEFAULT now()
+);
+
 ALTER TABLE private.post_ad_financial_ledger
   ADD COLUMN IF NOT EXISTS submission_key uuid;
 CREATE UNIQUE INDEX IF NOT EXISTS post_ad_financial_ledger_submission_key_idx
   ON private.post_ad_financial_ledger(submission_key)
   WHERE submission_key IS NOT NULL AND entry_type = 'reservation';
+ALTER TABLE private.post_ad_financial_ledger ENABLE ROW LEVEL SECURITY;
+REVOKE ALL ON private.post_ad_financial_ledger FROM PUBLIC, anon, authenticated;
+GRANT ALL ON private.post_ad_financial_ledger TO service_role;
 
 ALTER TABLE public.platform_settings
   ADD COLUMN IF NOT EXISTS post_ad_minimum_cost_per_view_usd numeric(12,4) NOT NULL DEFAULT 0.0050,
