@@ -10,6 +10,7 @@ import {
 } from "../src/lib/telegram-post-ad.ts";
 import {
   detectTelegramPostAdImageFormat,
+  telegramPostAdCostPerViewPrompt,
   parseTelegramPostAdWizardInput,
   telegramPostAdWizardSummary,
 } from "../src/lib/telegram-post-ad-wizard.ts";
@@ -88,6 +89,12 @@ test("Post Ad wizard validates every text field and rejects invalid values", () 
   assert.match(String(parseTelegramPostAdWizardInput("view_seconds", "4")), /5 to 3,600/);
   assert.match(String(parseTelegramPostAdWizardInput("budget_usd", "0")), /positive USD/);
   assert.match(String(parseTelegramPostAdWizardInput("duration_days", "91")), /1 to 90/);
+});
+
+test("Post Ad cost prompt includes the configured minimum in bold", () => {
+  const prompt = telegramPostAdCostPerViewPrompt(0.005);
+  assert.match(prompt, /💰 Cost per verified view \(USD\)/);
+  assert.match(prompt, /<b>Minimum:<\/b> <b>0\.005 USD<\/b>$/);
 });
 
 test("Post Ad review summary includes escaped campaign details and all spending terms", () => {

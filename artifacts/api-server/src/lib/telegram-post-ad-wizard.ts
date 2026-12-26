@@ -230,7 +230,11 @@ export function detectTelegramPostAdImageFormat(
   return format ? { type: format.type, ext: format.ext } : null;
 }
 
-function prompt(wizard: Wizard, prefix = ""): string {
+export function telegramPostAdCostPerViewPrompt(minimumCostPerViewUsd: number): string {
+  return `${STEP_PROMPTS.reward_fcx}\n\n<b>Minimum:</b> <b>${formatAmount(minimumCostPerViewUsd)} USD</b>`;
+}
+
+function prompt(wizard: Wizard, prefix = "", minimumCostPerViewUsd?: number): string {
   const existing = wizard.step === "reward_fcx"
     ? wizard.draft.cost_per_view_usd
     : wizard.draft[wizard.step];
@@ -241,7 +245,10 @@ function prompt(wizard: Wizard, prefix = ""): string {
       typeof wizard.draft.post_image_url === "string"
     ? "\n\n<b>Saved image:</b> Uploaded"
     : "";
-  return `${prefix}${STEP_PROMPTS[wizard.step]}${value}${imageValue}`;
+  const stepPrompt = wizard.step === "reward_fcx" && minimumCostPerViewUsd !== undefined
+    ? telegramPostAdCostPerViewPrompt(minimumCostPerViewUsd)
+    : STEP_PROMPTS[wizard.step];
+  return `${prefix}${stepPrompt}${value}${imageValue}`;
 }
 
 function publicHttpsUrl(value: string): string | null {
@@ -439,13 +446,19 @@ async function showWizard(
   responseMessageId?: number,
   preserveCurrentPrompt = false,
 ): Promise<void> {
-  const text = wizard.step === "review"
-    ? `${prefix}${telegramPostAdWizardSummary(
-        wizard.draft,
-        Boolean(wizard.admin_test_mode),
-        await postAdPricing(getAdminClient()),
-      )}`
-    : prompt(wizard, prefix);
+  let text: string;
+  if (wizard.step === "review") {
+    text = `${prefix}${telegramPostAdWizardSummary(
+      wizard.draft,
+      Boolean(wizard.admin_test_mode),
+      await postAdPricing(getAdminClient()),
+    )}`;
+  } else if (wizard.step === "reward_fcx") {
+    const pricing = await postAdPricing(getAdminClient());
+    text = prompt(wizard, prefix, pricing.minimumCostPerViewUsd);
+  } else {
+    text = prompt(wizard, prefix);
+  }
   if (
     preserveCurrentPrompt &&
     typeof wizard.setup_prompt_message_id === "number" &&
