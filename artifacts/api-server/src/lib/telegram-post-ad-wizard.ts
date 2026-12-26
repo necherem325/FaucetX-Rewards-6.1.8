@@ -327,6 +327,14 @@ async function activeWizard(
   if (!data || !isRecord(data.draft) || !STEPS.includes(data.step as WizardStep)) {
     return null;
   }
+  console.info({
+    event: "telegram_campaign_prompt_loaded",
+    campaign_type: "post_ad",
+    wizard_step: data.step,
+    chat_id: telegramId,
+    bot_prompt_message_id: data.setup_prompt_message_id ?? null,
+    prompt_message_id_available: Number.isSafeInteger(data.setup_prompt_message_id),
+  });
   return data as Wizard;
 }
 
@@ -374,7 +382,7 @@ async function showWizard(
     { replyMarkup: wizard.step === "review" ? reviewMarkup(wizard) : stepMarkup(wizard.step) },
   );
   if (!sent) throw new Error("Unable to send the next Post Ad setup question.");
-  await trackTelegramWizardPrompt(getAdminClient(), wizard.id, wizard.version, sent.message_id, {
+  await trackTelegramWizardPrompt(getAdminClient(), wizard.id, sent.message_id, {
     campaignType: "post_ad",
     step: wizard.step,
     chatId,
@@ -425,7 +433,7 @@ async function startWizard(
     { replyMarkup: stepMarkup(wizard.step) },
   );
   if (!sent) throw new Error("Unable to send the Post Ad setup question.");
-  await trackTelegramWizardPrompt(linked.admin, wizard.id, wizard.version, sent.message_id, {
+  await trackTelegramWizardPrompt(linked.admin, wizard.id, sent.message_id, {
     campaignType: "post_ad",
     step: wizard.step,
     chatId,

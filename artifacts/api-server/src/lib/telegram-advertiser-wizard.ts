@@ -238,7 +238,7 @@ async function sendWizardStep(
       stepMarkup(wizard),
     );
   if (!sent) throw new Error("Unable to send the next campaign setup question.");
-  await trackTelegramWizardPrompt(linked.admin, wizard.id, wizard.version, sent.message_id, {
+  await trackTelegramWizardPrompt(linked.admin, wizard.id, sent.message_id, {
     campaignType: wizard.campaign_type,
     step: wizard.step,
     chatId,
@@ -458,6 +458,15 @@ async function activeWizard(
   logger.info({ request_id: requestId, stage: "existing_draft_check_completed", action: "telegram_wizard_resume", draft_found: Boolean(data) }, "Telegram campaign draft check completed");
   if (!data || !isRecord(data.draft)) return null;
   const wizard = data as Wizard;
+  logger.info({
+    request_id: requestId,
+    stage: "campaign_prompt_loaded",
+    campaign_type: wizard.campaign_type,
+    wizard_step: wizard.step,
+    chat_id: telegramId,
+    bot_prompt_message_id: wizard.setup_prompt_message_id ?? null,
+    prompt_message_id_available: Number.isSafeInteger(wizard.setup_prompt_message_id),
+  }, "Telegram campaign wizard prompt loaded");
   if (!wizardModeMatchesCurrentState(wizard, linked)) return null;
   return { identity: linked, wizard };
 }
@@ -882,7 +891,7 @@ export async function handleTelegramAdvertiserWizard(
       ? await sendTelegramCampaignMessageWithId(chatId, introduction, { replyMarkup: controls })
       : await sendTelegramMessageWithId(chatId, introduction, { replyMarkup: controls });
     if (!sent) throw new Error("Unable to send the campaign setup question.");
-    await trackTelegramWizardPrompt(linked.admin, data.wizard_id, 0, sent.message_id, {
+    await trackTelegramWizardPrompt(linked.admin, data.wizard_id, sent.message_id, {
       campaignType: type,
       step: "title",
       chatId,

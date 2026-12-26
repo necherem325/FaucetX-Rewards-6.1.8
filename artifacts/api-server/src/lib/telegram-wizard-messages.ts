@@ -55,7 +55,6 @@ function isMessageId(messageId: number | null | undefined): messageId is number 
 export async function trackTelegramWizardPrompt(
   admin: SupabaseClient,
   wizardId: string,
-  version: number,
   messageId: number,
   context: { campaignType: string; step: string; chatId: number },
 ): Promise<void> {
@@ -63,8 +62,9 @@ export async function trackTelegramWizardPrompt(
     .from("telegram_advertiser_wizards")
     .update({ setup_prompt_message_id: messageId })
     .eq("id", wizardId)
-    .eq("version", version)
+    .eq("campaign_type", context.campaignType)
     .eq("status", "collecting")
+    .eq("step", context.step)
     .select("setup_prompt_message_id")
     .maybeSingle();
   const tracked = !error && data?.setup_prompt_message_id === messageId;
