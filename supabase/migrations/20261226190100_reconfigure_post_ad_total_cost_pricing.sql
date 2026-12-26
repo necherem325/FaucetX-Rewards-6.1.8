@@ -324,10 +324,11 @@ CREATE OR REPLACE FUNCTION private.post_ad_campaign_payload(
   p_campaign public.campaigns
 )
 RETURNS jsonb
-LANGUAGE sql STABLE
+LANGUAGE plpgsql STABLE
 SET search_path = pg_catalog, public, private
 AS $$
-  SELECT jsonb_build_object(
+BEGIN
+  RETURN jsonb_build_object(
     'campaign_id', p_campaign.id,
     'task_id', p_task.id,
     'title', p_task.title,
@@ -348,7 +349,8 @@ AS $$
     'remaining_views', GREATEST(0, p_campaign.post_ad_max_views - p_task.completed_count),
     'view_seconds', p_campaign.post_ad_view_seconds,
     'ends_at', p_campaign.ends_at
-  )
+  );
+END;
 $$;
 
 ALTER FUNCTION public.submit_telegram_post_ad_wizard(uuid, bigint, uuid, integer)
