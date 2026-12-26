@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { detectPostAdImageContentType, estimatePostAdViews, estimatePostAdViewsWithCharge, POST_AD_IMAGE_MAX_BYTES, parsePostAdUrl } from '../src/lib/postAdValidation.ts';
+import { calculatePostAdCostAllocation, detectPostAdImageContentType, estimatePostAdViewsFromCost, POST_AD_IMAGE_MAX_BYTES, parsePostAdUrl } from '../src/lib/postAdValidation.ts';
 
 test('Post Ad URLs accept public HTTPS domains and reject unsafe or unsupported formats', () => {
   assert.equal(parsePostAdUrl(' https://example.com/posts/123?source=faucetx '), 'https://example.com/posts/123?source=faucetx');
@@ -31,26 +31,35 @@ test('Post Ad images require supported byte signatures and are limited to 5 MB',
   assert.equal(detectPostAdImageContentType(new TextEncoder().encode('not an image')), null);
 });
 
-test('Post Ad view estimates use the four-decimal USD reward cost and cap to budget', () => {
-  assert.deepEqual(estimatePostAdViews(1.01, 25, 0.001), {
-    maxViews: 40,
-    rewardCostFcx: 1000,
-    estimatedCostUsd: 1,
+test('total advertiser cost is divided into user reward and platform charge', () => {
+  assert.deepEqual(calculatePostAdCostAllocation(0.005, 0.005, 0.0019, 0.001), {
+    totalCostPerViewUsd: 0.005,
+    platformChargeUsd: 0.0019,
+    userRewardUsd: 0.0031,
+    userRewardFcx: 3.1,
   });
+  assert.deepEqual(calculatePostAdCostAllocation(0.01, 0.005, 0.0019, 0.001), {
+    totalCostPerViewUsd: 0.01,
+    platformChargeUsd: 0.0019,
+    userRewardUsd: 0.0081,
+    userRewardFcx: 8.1,
+  });
+});
 
-  test('Post Ad maximum views include the platform charge using decimal arithmetic', () => {
-    assert.deepEqual(estimatePostAdViewsWithCharge(0.1, 3.1, 0.001, 0.0019), {
-      maxViews: 20,
-      rewardCostFcx: 62,
-      estimatedCostUsd: 0.1,
-      rewardUsdPerView: 0.0031,
-      totalCostPerViewUsd: 0.005,
-    });
-    assert.equal(estimatePostAdViewsWithCharge(0.1, 25, 0.001, 0.0019).maxViews, 3);
+test('minimum cost, positive reward, budget reservation, and maximum views use exact decimal amounts', () => {
+  assert.equal(calculatePostAdCostAllocation(0.0049, 0.005, 0.0019, 0.001), null);
+  assert.equal(calculatePostAdCostAllocation(0.005, 0.005, 0.005, 0.001), null);
+  assert.deepEqual(estimatePostAdViewsFromCost(0.1, 0.005, 0.005, 0.0019, 0.001), {
+    maxViews: 20,
+    rewardCostFcx: 62,
+    estimatedCostUsd: 0.1,
+    rewardUsdPerView: 0.0031,
+    rewardFcxPerView: 3.1,
+    totalCostPerViewUsd: 0.005,
+    platformChargeUsd: 0.0019,
   });
-  assert.deepEqual(estimatePostAdViews(0.01, 25, 0.001), {
-    maxViews: 0,
-    rewardCostFcx: 0,
-    estimatedCostUsd: 0,
-  });
+  assert.equal(
+    estimatePostAdViewsFromCost(0.1, 0.01, 0.005, 0.0019, 0.001).maxViews,
+    10,
+  );
 });

@@ -449,6 +449,9 @@ export interface PostAdCampaign {
   remaining_views: number;
   ends_at: string | null;
   view_seconds: number;
+  user_reward_usd?: number | null;
+  advertiser_cost_per_view_usd?: number | null;
+  platform_charge_per_view_usd?: number | null;
 }
 
 export interface PostAdViewSession extends PostAdCampaign {

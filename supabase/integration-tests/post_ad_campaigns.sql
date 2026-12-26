@@ -44,20 +44,20 @@ DECLARE
 BEGIN
   PERFORM set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-000000000811', true);
 
-  v_result := public.create_post_ad_campaign('', '', 'https://example.com/post', NULL, 25, 0.2, 7);
+  v_result := public.create_post_ad_campaign('', '', 'https://example.com/post', NULL, 0.0269, 0.2, 7, NULL);
   IF v_result->>'error_code' <> 'invalid_fields' THEN
     RAISE EXCEPTION 'Missing Post Ad fields were accepted';
   END IF;
-  v_result := public.create_post_ad_campaign('Test post', 'Campaign description', 'http://example.com/post', NULL, 25, 0.2, 7);
+  v_result := public.create_post_ad_campaign('Test post', 'Campaign description', 'http://example.com/post', NULL, 0.0269, 0.2, 7, NULL);
   IF v_result->>'error_code' <> 'invalid_url' THEN
     RAISE EXCEPTION 'Non-HTTPS original post URL was accepted';
   END IF;
-  v_result := public.create_post_ad_campaign('Test post', 'Campaign description', 'https://example.com/post', NULL, 25, 0.05, 7);
+  v_result := public.create_post_ad_campaign('Test post', 'Campaign description', 'https://example.com/post', NULL, 0.0269, 0.05, 7, NULL);
   IF v_result->>'error_code' <> 'minimum_campaign_budget_not_met'
      OR (v_result->>'minimum_budget_usd')::numeric <> 0.10 THEN
     RAISE EXCEPTION 'Configured minimum campaign budget was not enforced';
   END IF;
-  v_result := public.create_post_ad_campaign('Test post', 'Campaign description', 'https://example.com/post', NULL, 25, 0.2, 7);
+  v_result := public.create_post_ad_campaign('Test post', 'Campaign description', 'https://example.com/post', NULL, 0.0269, 0.2, 7, NULL);
   IF v_result->>'error_code' <> 'insufficient_advertising_balance'
      OR (v_result->>'shortfall_usd')::numeric <> 0.15 THEN
     RAISE EXCEPTION 'Insufficient advertising balance was not rejected with the shortfall';
@@ -72,13 +72,16 @@ BEGIN
   WHERE user_id = '00000000-0000-0000-0000-000000000811';
   v_result := public.create_post_ad_campaign(
     'Approved post', 'A public sponsored post for the integration test',
-    'https://example.com/post/approved', 'https://example.com/post.jpg', 25, 0.2, 7
+    'https://example.com/post/approved', NULL, 0.0269, 0.2, 7,
+    NULL
   );
-  IF v_result->>'success' <> 'true' OR (v_result->>'max_views')::integer <> 8 THEN
+  IF v_result->>'success' <> 'true' OR (v_result->>'max_views')::integer <> 7 THEN
     RAISE EXCEPTION 'Valid campaign creation failed';
   END IF;
   v_campaign_id := (v_result->>'campaign_id')::uuid;
   v_task_id := (v_result->>'task_id')::uuid;
+  UPDATE public.campaigns SET post_ad_platform_charge_usd = NULL
+  WHERE id = v_campaign_id;
   IF (SELECT wallet_balance FROM public.advertisers
       WHERE user_id = '00000000-0000-0000-0000-000000000811') <> 0.8 THEN
     RAISE EXCEPTION 'Campaign budget was not reserved from the advertiser balance';
@@ -264,8 +267,18 @@ BEGIN
     RAISE EXCEPTION 'Duplicate claim was not idempotent';
   END IF;
   IF (SELECT earned_balance FROM public.profiles WHERE id = '00000000-0000-0000-0000-000000000812') <> 25
-     OR (SELECT wallet_balance FROM public.profiles WHERE id = '00000000-0000-0000-0000-000000000812') <> 25 THEN
+     OR (SELECT wallet_balance FROM public.profiles WHERE id = '00000000-0000-0000-0000-000000000812') <> 0 THEN
     RAISE EXCEPTION 'Earned and wallet balances do not match the settled reward';
+  END IF;
+  IF (SELECT amount_usd FROM private.post_ad_financial_ledger
+      WHERE entry_type = 'view_reward'
+        AND reference_id = (SELECT completion_id FROM public.task_sessions WHERE id = v_session_id)) <> 0.0269
+     OR EXISTS (
+       SELECT 1 FROM private.post_ad_financial_ledger
+       WHERE entry_type = 'platform_charge'
+         AND reference_id = (SELECT completion_id FROM public.task_sessions WHERE id = v_session_id)
+     ) THEN
+    RAISE EXCEPTION 'Historical campaign settlement pricing was retroactively changed';
   END IF;
   SELECT count(*) INTO v_completion_count FROM public.task_completions
   WHERE task_id = v_task_id AND user_id = '00000000-0000-0000-0000-000000000812';
@@ -280,7 +293,7 @@ BEGIN
     RAISE EXCEPTION 'A second user claimed after the final campaign view was awarded';
   END IF;
   SELECT post_ad_refunded_usd INTO v_refund FROM public.campaigns WHERE id = v_campaign_id;
-  IF v_refund <> 0.175 THEN RAISE EXCEPTION 'Unused campaign funds were not refunded at completion'; END IF;
+  IF v_refund <> 0.1731 THEN RAISE EXCEPTION 'Unused campaign funds were not refunded at completion'; END IF;
 
   PERFORM set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-000000000813', true);
   v_result := public.get_post_ad_admin_details(v_task_id);
@@ -292,7 +305,7 @@ BEGIN
   PERFORM set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-000000000811', true);
   v_result := public.create_post_ad_campaign(
     'Budget exhausted post', 'A sponsored post for budget exhaustion testing',
-    'https://example.com/post/budget', NULL, 100, 0.1, 7
+    'https://example.com/post/budget', NULL, 0.1, 0.1, 7, NULL
   );
   IF v_result->>'success' <> 'true' THEN RAISE EXCEPTION 'Budget exhaustion campaign creation failed'; END IF;
   v_task_id := (v_result->>'task_id')::uuid;
@@ -333,7 +346,7 @@ BEGIN
   PERFORM set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-000000000811', true);
   v_result := public.create_post_ad_campaign(
     'Rejected post', 'A second public sponsored post for rejection testing',
-    'https://example.com/post/rejected', NULL, 25, 0.1, 7
+    'https://example.com/post/rejected', NULL, 0.0269, 0.1, 7, NULL
   );
   IF v_result->>'success' <> 'true' THEN RAISE EXCEPTION 'Second valid campaign creation failed'; END IF;
   v_task_id := (v_result->>'task_id')::uuid;
@@ -394,7 +407,7 @@ BEGIN
   PERFORM set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-000000000811', true);
   v_result := public.create_post_ad_campaign(
     'Expired post', 'A sponsored post for campaign expiration testing',
-    'https://example.com/post/expired', NULL, 25, 0.1, 7
+    'https://example.com/post/expired', NULL, 0.0269, 0.1, 7, NULL
   );
   IF v_result->>'success' <> 'true' THEN RAISE EXCEPTION 'Expiration campaign creation failed'; END IF;
   v_task_id := (v_result->>'task_id')::uuid;

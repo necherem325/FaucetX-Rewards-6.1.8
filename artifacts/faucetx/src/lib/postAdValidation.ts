@@ -37,12 +37,6 @@ export function detectPostAdImageContentType(
   return null;
 }
 
-export function estimatePostAdViews(budgetUsd: number, rewardFcx: number, usdPerFcx: number) {
-  const { maxViews, rewardCostFcx, estimatedCostUsd } =
-    estimatePostAdViewsWithCharge(budgetUsd, rewardFcx, usdPerFcx, 0);
-  return { maxViews, rewardCostFcx, estimatedCostUsd };
-}
-
 function toUnits(value: number, decimals: number): bigint | null {
   if (!Number.isFinite(value)) return null;
   const match = String(value).match(/^([+-]?)(\d*)(?:\.(\d*))?(?:e([+-]?\d+))?$/i);
@@ -62,21 +56,74 @@ function toUnits(value: number, decimals: number): bigint | null {
   return sign * units;
 }
 
-export function estimatePostAdViewsWithCharge(
-  budgetUsd: number,
-  rewardFcx: number,
-  usdPerFcx: number,
+export type PostAdCostAllocation = {
+  totalCostPerViewUsd: number;
+  platformChargeUsd: number;
+  userRewardUsd: number;
+  userRewardFcx: number;
+};
+
+export function calculatePostAdCostAllocation(
+  totalCostPerViewUsd: number,
+  minimumTotalCostUsd: number,
   platformChargeUsd: number,
-) {
-  const empty = { maxViews: 0, rewardCostFcx: 0, estimatedCostUsd: 0, rewardUsdPerView: 0, totalCostPerViewUsd: 0 };
-  if (budgetUsd <= 0 || rewardFcx <= 0 || usdPerFcx <= 0 || platformChargeUsd < 0) return empty;
-  const budgetUnits = toUnits(budgetUsd, 4);
-  const rewardUnits = toUnits(rewardFcx, 4);
+  usdPerFcx: number,
+): PostAdCostAllocation | null {
+  if (
+    totalCostPerViewUsd <= 0 ||
+    minimumTotalCostUsd <= 0 ||
+    platformChargeUsd < 0 ||
+    platformChargeUsd >= minimumTotalCostUsd ||
+    totalCostPerViewUsd < minimumTotalCostUsd ||
+    totalCostPerViewUsd <= platformChargeUsd ||
+    usdPerFcx <= 0
+  ) return null;
+  const costUnits = toUnits(totalCostPerViewUsd, 4);
+  const minimumUnits = toUnits(minimumTotalCostUsd, 4);
+  const chargeUnits = toUnits(platformChargeUsd, 4);
   const rateUnits = toUnits(usdPerFcx, 8);
-  const platformUnits = toUnits(platformChargeUsd, 4);
-  if (budgetUnits === null || rewardUnits === null || rateUnits === null || platformUnits === null) return empty;
-  const rewardUsdUnits = (rewardUnits * rateUnits + 50_000_000n) / 100_000_000n;
-  const totalCostUnits = rewardUsdUnits + platformUnits;
+  if (
+    costUnits === null || minimumUnits === null || chargeUnits === null ||
+    rateUnits === null || costUnits < minimumUnits || rateUnits <= 0
+  ) return null;
+  const rewardUsdUnits = costUnits - chargeUnits;
+  const rewardFcxUnits = (rewardUsdUnits * 100_000_000n + rateUnits / 2n) / rateUnits;
+  if (rewardFcxUnits <= 0n) return null;
+  return {
+    totalCostPerViewUsd: Number(costUnits) / 10_000,
+    platformChargeUsd: Number(chargeUnits) / 10_000,
+    userRewardUsd: Number(rewardUsdUnits) / 10_000,
+    userRewardFcx: Number(rewardFcxUnits) / 10_000,
+  };
+}
+
+export function estimatePostAdViewsFromCost(
+  budgetUsd: number,
+  totalCostPerViewUsd: number,
+  minimumTotalCostUsd: number,
+  platformChargeUsd: number,
+  usdPerFcx: number,
+) {
+  const empty = {
+    maxViews: 0,
+    rewardCostFcx: 0,
+    estimatedCostUsd: 0,
+    rewardUsdPerView: 0,
+    rewardFcxPerView: 0,
+    totalCostPerViewUsd: 0,
+    platformChargeUsd: 0,
+  };
+  if (budgetUsd <= 0) return empty;
+  const budgetUnits = toUnits(budgetUsd, 4);
+  const allocation = calculatePostAdCostAllocation(
+    totalCostPerViewUsd,
+    minimumTotalCostUsd,
+    platformChargeUsd,
+    usdPerFcx,
+  );
+  const totalCostUnits = toUnits(totalCostPerViewUsd, 4);
+  const rewardUnits = allocation ? toUnits(allocation.userRewardFcx, 4) : null;
+  if (!allocation || budgetUnits === null || totalCostUnits === null || rewardUnits === null) return empty;
   if (totalCostUnits <= 0n) return empty;
   const maxViews = budgetUnits / totalCostUnits;
   if (maxViews > BigInt(Number.MAX_SAFE_INTEGER)) return empty;
@@ -85,7 +132,9 @@ export function estimatePostAdViewsWithCharge(
     maxViews: views,
     rewardCostFcx: Number(rewardUnits * maxViews) / 10_000,
     estimatedCostUsd: Number(totalCostUnits * maxViews) / 10_000,
-    rewardUsdPerView: Number(rewardUsdUnits) / 10_000,
-    totalCostPerViewUsd: Number(totalCostUnits) / 10_000,
+    rewardUsdPerView: allocation.userRewardUsd,
+    rewardFcxPerView: allocation.userRewardFcx,
+    totalCostPerViewUsd: allocation.totalCostPerViewUsd,
+    platformChargeUsd: allocation.platformChargeUsd,
   };
 }

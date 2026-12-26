@@ -26,6 +26,9 @@ type PostAdCampaign = {
   post_image_url: string | null;
   reward_fcx: number;
   reward_usd: number | null;
+  user_reward_usd?: number | null;
+  advertiser_cost_per_view_usd?: number | null;
+  platform_charge_per_view_usd?: number | null;
   view_seconds: number;
   admin_test?: boolean;
 };
@@ -73,6 +76,9 @@ function validCampaign(value: unknown): PostAdCampaign | null {
     (campaign.reward_usd !== null &&
       (typeof campaign.reward_usd !== "number" ||
         !Number.isFinite(campaign.reward_usd))) ||
+    (campaign.user_reward_usd != null &&
+      (typeof campaign.user_reward_usd !== "number" ||
+        !Number.isFinite(campaign.user_reward_usd))) ||
     (campaign.post_image_url !== null &&
       typeof campaign.post_image_url !== "string")
   ) return null;
@@ -150,8 +156,9 @@ export function telegramPostAdCampaignCardText(campaign: PostAdCampaign): string
   const shortened = description.length > 420
     ? `${description.slice(0, 420)}…`
     : description;
-  const usd = campaign.reward_usd !== null && campaign.reward_usd > 0
-    ? ` (≈ $${campaign.reward_usd.toFixed(4)} USD)`
+  const rewardUsd = campaign.user_reward_usd ?? campaign.reward_usd;
+  const usd = rewardUsd !== null && rewardUsd !== undefined && rewardUsd > 0
+    ? ` (≈ $${rewardUsd.toFixed(4)} USD)`
     : "";
   if (campaign.admin_test) {
     return [
@@ -185,8 +192,9 @@ export function telegramPostAdCampaignCardText(campaign: PostAdCampaign): string
 }
 
 export function telegramPostAdPhotoCaption(campaign: PostAdCampaign): string {
-  const usd = campaign.reward_usd !== null && campaign.reward_usd > 0
-    ? ` (≈ $${campaign.reward_usd.toFixed(4)} USD)`
+  const rewardUsd = campaign.user_reward_usd ?? campaign.reward_usd;
+  const usd = rewardUsd !== null && rewardUsd !== undefined && rewardUsd > 0
+    ? ` (≈ $${rewardUsd.toFixed(4)} USD)`
     : "";
   if (campaign.admin_test) {
     return [

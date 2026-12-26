@@ -1,7 +1,7 @@
 import { supabase } from './supabase';
-import { detectPostAdImageContentType, estimatePostAdViews, estimatePostAdViewsWithCharge, POST_AD_IMAGE_MAX_BYTES, parsePostAdUrl } from './postAdValidation';
+import { detectPostAdImageContentType, estimatePostAdViewsFromCost, POST_AD_IMAGE_MAX_BYTES, parsePostAdUrl } from './postAdValidation';
 import type { PostAdCampaign, PostAdViewSession } from './types';
-export { detectPostAdImageContentType, estimatePostAdViews, estimatePostAdViewsWithCharge, POST_AD_IMAGE_MAX_BYTES, parsePostAdUrl } from './postAdValidation';
+export { calculatePostAdCostAllocation, detectPostAdImageContentType, estimatePostAdViewsFromCost, POST_AD_IMAGE_MAX_BYTES, parsePostAdUrl } from './postAdValidation';
 
 type JsonRecord = Record<string, unknown>;
 
@@ -48,6 +48,17 @@ function parseCampaign(value: unknown): PostAdCampaign {
     max_views: value.max_views,
     remaining_views: value.remaining_views,
     view_seconds: value.view_seconds,
+    user_reward_usd: typeof value.user_reward_usd === 'number' && Number.isFinite(value.user_reward_usd)
+      ? value.user_reward_usd
+      : null,
+    advertiser_cost_per_view_usd: typeof value.advertiser_cost_per_view_usd === 'number'
+      && Number.isFinite(value.advertiser_cost_per_view_usd)
+      ? value.advertiser_cost_per_view_usd
+      : null,
+    platform_charge_per_view_usd: typeof value.platform_charge_per_view_usd === 'number'
+      && Number.isFinite(value.platform_charge_per_view_usd)
+      ? value.platform_charge_per_view_usd
+      : null,
     ends_at: value.ends_at,
   };
 }

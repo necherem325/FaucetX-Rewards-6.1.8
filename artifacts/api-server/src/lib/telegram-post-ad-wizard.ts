@@ -87,7 +87,7 @@ const STEP_PROMPTS: Record<WizardStep, string> = {
   description: "<b>📝 Post description</b>\n\n<i>Briefly explain the sponsored post (10–2,000 characters).</i>",
   original_post_url: "<b>🔗 Original post URL</b>\n\n<i>Send the publicly accessible HTTPS link to the original post.</i>\n\nExample: <code>https://example.com/public-post</code>",
   post_image: "<b>🖼️ Post image (optional)</b>\n\n<i>Upload a PNG, JPEG, or WebP image up to 5 MB, or choose Skip Image.</i>",
-  reward_fcx: "<b>💰 Reward per verified view</b>\n\n<i>Enter the FCX reward for each verified view, with up to 4 decimal places.</i>",
+  reward_fcx: "<b>💰 Cost per verified view (USD)</b>\n\n<i>Enter the total USD amount you will pay for each verified view, including the platform charge, with up to 4 decimal places.</i>",
   view_seconds: "<b>⏱️ Required viewing duration</b>\n\n<i>Enter a whole number from 5 to 3,600 seconds.</i>",
   budget_usd: "<b>💳 Total campaign budget</b>\n\n<i>Enter the total USD budget. The maximum number of views is calculated server-side from the current exchange rate and reward.</i>",
   duration_days: "<b>📆 Campaign duration</b>\n\n<i>Enter how many days the approved campaign can run (1–90).</i>",
@@ -130,6 +130,10 @@ function formatAmount(value: unknown, digits = 4): string {
   return Number.isFinite(amount)
     ? amount.toLocaleString("en-US", { maximumFractionDigits: digits })
     : "—";
+}
+
+function formatPerViewUsd(value: number): string {
+  return value.toFixed(4);
 }
 
 function currentControls() {
@@ -176,14 +180,20 @@ export function telegramPostAdWizardSummary(
   const image = typeof draft.post_image_url === "string" && draft.post_image_url
     ? "Uploaded"
     : "Not provided";
-  const rewardUsd = pricing && typeof draft.reward_fcx === "number"
-    ? Math.round(draft.reward_fcx * pricing.usdPerFcx * 10_000) / 10_000
+  const costPerViewUsd = pricing && typeof draft.cost_per_view_usd === "number"
+    ? draft.cost_per_view_usd
     : null;
-  const totalViewCost = pricing && rewardUsd !== null
-    ? rewardUsd + pricing.platformChargePerViewUsd
+  const platformChargeUsd = pricing && costPerViewUsd !== null
+    ? pricing.platformChargePerViewUsd
     : null;
-  const minimumRewardUsd = pricing
-    ? pricing.minimumCostPerViewUsd - pricing.platformChargePerViewUsd
+  const rewardUsd = pricing && costPerViewUsd !== null && platformChargeUsd !== null
+    ? Math.max(0, costPerViewUsd - platformChargeUsd)
+    : null;
+  const rewardFcx = pricing && rewardUsd !== null
+    ? Math.round(rewardUsd / pricing.usdPerFcx * 10_000) / 10_000
+    : null;
+  const maxViews = costPerViewUsd && typeof draft.budget_usd === "number" && costPerViewUsd > 0
+    ? Math.floor(draft.budget_usd / costPerViewUsd)
     : null;
   return [
     STEP_PROMPTS.review,
@@ -192,13 +202,15 @@ export function telegramPostAdWizardSummary(
     `<b>Description:</b> ${escapeOptional(draft.description)}`,
     `<b>Original post:</b> ${escapeOptional(draft.original_post_url)}`,
     `<b>Post image:</b> ${image}`,
-    `<b>Reward per view:</b> ${formatAmount(draft.reward_fcx)} FCX`,
-    ...(rewardUsd === null || totalViewCost === null || pricing === undefined
+    ...(costPerViewUsd === null || rewardUsd === null || rewardFcx === null ||
+        platformChargeUsd === null || pricing === undefined
       ? []
       : [
-          `<b>User reward:</b> $${formatAmount(rewardUsd)} USD per view`,
-          `<b>Configured minimum user reward:</b> $${formatAmount(minimumRewardUsd)} USD`,
-          `<b>Total advertiser cost:</b> $${formatAmount(totalViewCost)} USD per view`,
+          `<b>Cost per verified view:</b> $${formatPerViewUsd(costPerViewUsd)} USD`,
+          `<b>User reward:</b> $${formatPerViewUsd(rewardUsd)} USD (${formatAmount(rewardFcx)} FCX)`,
+          `<b>Platform charge:</b> $${formatPerViewUsd(platformChargeUsd)} USD`,
+          `<b>Minimum cost per view:</b> $${formatPerViewUsd(pricing.minimumCostPerViewUsd)} USD`,
+          `<b>Estimated maximum available views:</b> ${formatAmount(maxViews, 0)}`,
           `<b>Minimum campaign budget:</b> $${formatAmount(pricing.minimumCampaignBudgetUsd)} USD`,
         ]),
     `<b>Viewing duration:</b> ${formatAmount(draft.view_seconds, 0)} seconds`,
@@ -219,7 +231,9 @@ export function detectTelegramPostAdImageFormat(
 }
 
 function prompt(wizard: Wizard, prefix = ""): string {
-  const existing = wizard.draft[wizard.step];
+  const existing = wizard.step === "reward_fcx"
+    ? wizard.draft.cost_per_view_usd
+    : wizard.draft[wizard.step];
   const value = typeof existing === "string" || typeof existing === "number"
     ? `\n\n<b>Saved value:</b> ${escapeHtml(String(existing))}`
     : "";
@@ -282,9 +296,9 @@ export function parseTelegramPostAdWizardInput(
       : /^\d{1,9}(?:\.\d{1,4})?$/;
     const amount = Number(input);
     return pattern.test(input) && Number.isFinite(amount) && amount > 0
-      ? { key: step, value: amount }
+      ? { key: step === "reward_fcx" ? "cost_per_view_usd" : step, value: amount }
       : step === "reward_fcx"
-      ? "Enter a positive FCX amount with up to 4 decimal places."
+      ? "Enter a positive USD cost with up to 4 decimal places."
       : "Enter a positive USD budget with up to 4 decimal places.";
   }
   if (step === "view_seconds" || step === "duration_days") {
@@ -605,20 +619,34 @@ async function handleText(
     );
     return true;
   }
+  let derivedRewardFcx: number | null = null;
   if (wizard.step === "reward_fcx" && typeof parsed.value === "number") {
     const pricing = await postAdPricing(linked.admin);
-    const rewardUsd = Math.round(parsed.value * pricing.usdPerFcx * 10_000) / 10_000;
-    const minimumRewardUsd =
-      pricing.minimumCostPerViewUsd - pricing.platformChargePerViewUsd;
-    if (rewardUsd < minimumRewardUsd) {
+    if (pricing.platformChargePerViewUsd >= parsed.value) {
       await showWizard(
         chatId,
         wizard,
-        `<b>⚠️ Reward below minimum</b>\n\n<i>Enter at least $${formatAmount(minimumRewardUsd)} USD per verified view at the current exchange rate.</i>\n\n`,
+        "<b>⚠️ Cost is too low</b>\n\n<i>The total cost must be greater than the platform charge.</i>\n\n",
         responseMessageId,
         true,
       );
       return true;
+    }
+    if (parsed.value < pricing.minimumCostPerViewUsd) {
+      await showWizard(
+        chatId,
+        wizard,
+        `<b>⚠️ Cost below minimum</b>\n\n<i>The minimum total cost is $${formatAmount(pricing.minimumCostPerViewUsd)} USD per verified view.</i>\n\n`,
+        responseMessageId,
+        true,
+      );
+      return true;
+    }
+    derivedRewardFcx = Math.round(
+      (parsed.value - pricing.platformChargePerViewUsd) / pricing.usdPerFcx * 10_000,
+    ) / 10_000;
+    if (!Number.isFinite(derivedRewardFcx) || derivedRewardFcx <= 0) {
+      throw new Error("The configured USD-to-FCX conversion cannot produce a positive reward.");
     }
   }
   if (wizard.step === "budget_usd" && typeof parsed.value === "number") {
@@ -634,7 +662,11 @@ async function handleText(
       return true;
     }
   }
-  const draft = { ...wizard.draft, [parsed.key]: parsed.value };
+  const draft: JsonRecord = {
+    ...wizard.draft,
+    [parsed.key]: parsed.value,
+    ...(derivedRewardFcx === null ? {} : { reward_fcx: derivedRewardFcx }),
+  };
   if (wizard.step === "post_image" && parsed.value === null) {
     draft.post_image_url = null;
   }
@@ -753,10 +785,10 @@ async function showSubmission(
       );
       return;
     }
-    if (result.error_code === "post_ad_reward_below_minimum") {
+    if (result.error_code === "post_ad_cost_below_minimum") {
       await sendTelegramMessage(
         chatId,
-        `<b>⚠️ Reward below minimum</b>\n\n<i>The minimum user reward is $${formatAmount(result.minimum_reward_usd)} USD per verified view. Edit the reward and submit again.</i>`,
+        `<b>⚠️ Cost below minimum</b>\n\n<i>The minimum total advertiser cost is $${formatAmount(result.minimum_cost_per_view_usd)} USD per verified view. Edit the cost and submit again.</i>`,
         { replyMarkup: reviewMarkup(wizard) },
       );
       return;

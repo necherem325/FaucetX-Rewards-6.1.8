@@ -1,6 +1,6 @@
 BEGIN;
 
-SELECT plan(26);
+SELECT plan(31);
 
 SET LOCAL ROLE postgres;
 INSERT INTO auth.users (id) VALUES
@@ -63,7 +63,12 @@ CREATE TEMP TABLE post_ad_wizard_test_state (
   campaign_id uuid,
   submit_result jsonb
 );
+CREATE TEMP TABLE post_ad_pricing_override_test (
+  below_minimum jsonb,
+  changed_pricing jsonb
+);
 GRANT SELECT, INSERT, UPDATE ON post_ad_wizard_test_state TO service_role;
+GRANT SELECT, INSERT, UPDATE ON post_ad_pricing_override_test TO service_role;
 GRANT SELECT ON post_ad_wizard_test_state TO authenticated;
 
 SET LOCAL ROLE service_role;
@@ -174,7 +179,7 @@ UPDATE post_ad_wizard_test_state
 SET submit_result = public.save_telegram_post_ad_wizard(
     '00000000-0000-0000-0000-000000009701',
     99701, wizard_id, version, 'view_seconds',
-    draft || jsonb_build_object('reward_fcx', 25)
+    draft || jsonb_build_object('cost_per_view_usd', 0.005, 'reward_fcx', 3.1)
   );
 SELECT is(
   (SELECT submit_result->>'success' FROM post_ad_wizard_test_state),
@@ -283,6 +288,27 @@ SELECT is(
   'selected view duration is stored in the campaign'
 );
 SELECT is(
+  (SELECT c.post_ad_view_cost_usd
+   FROM public.campaigns c
+   WHERE c.id = (SELECT campaign_id FROM post_ad_wizard_test_state)),
+  0.005::numeric,
+  'campaign snapshots the advertiser-entered total cost per view'
+);
+SELECT is(
+  (SELECT c.post_ad_platform_charge_usd
+   FROM public.campaigns c
+   WHERE c.id = (SELECT campaign_id FROM post_ad_wizard_test_state)),
+  0.0019::numeric,
+  'campaign snapshots the configured platform charge'
+);
+SELECT is(
+  (SELECT c.post_ad_reward_fcx
+   FROM public.campaigns c
+   WHERE c.id = (SELECT campaign_id FROM post_ad_wizard_test_state)),
+  3.1::numeric,
+  'campaign converts only the $0.0031 user reward into FCX'
+);
+SELECT is(
   (SELECT t.task_config->'post_ad'->>'view_seconds'
    FROM public.sponsored_tasks t
    WHERE t.id = (SELECT task_id FROM post_ad_wizard_test_state)),
@@ -326,6 +352,43 @@ SELECT is(
    WHERE a.user_id = '00000000-0000-0000-0000-000000009701'),
   0.8::numeric,
   'replayed submit does not reserve advertising funds a second time'
+);
+
+SET LOCAL ROLE postgres;
+UPDATE public.platform_settings
+SET post_ad_minimum_cost_per_view_usd = 0.0060,
+    post_ad_platform_charge_per_view_usd = 0.0020
+WHERE id = 1;
+SET LOCAL ROLE service_role;
+INSERT INTO post_ad_pricing_override_test (below_minimum, changed_pricing)
+VALUES (
+  public.create_post_ad_campaign(
+    'Old minimum', 'A campaign below the updated configured total cost',
+    'https://example.com/old-minimum', NULL, 0.005, 0.10, 7,
+    '00000000-0000-0000-0000-000000009711'
+  ),
+  public.create_post_ad_campaign(
+    'Updated pricing', 'A campaign using the updated configured charge',
+    'https://example.com/updated-pricing', NULL, 0.006, 0.10, 7,
+    '00000000-0000-0000-0000-000000009712'
+  )
+);
+SELECT ok(
+  (SELECT below_minimum->>'success' = 'false'
+      AND below_minimum->>'error_code' = 'post_ad_cost_below_minimum'
+   FROM post_ad_pricing_override_test),
+  'an administrator-updated minimum total cost is enforced for new campaigns'
+);
+SELECT ok(
+  (SELECT changed_pricing->>'success' = 'true'
+      AND (changed_pricing->>'max_views')::integer = 16
+      AND (SELECT post_ad_view_cost_usd = 0.006
+                  AND post_ad_platform_charge_usd = 0.002
+                  AND post_ad_reward_fcx = 4
+           FROM public.campaigns
+           WHERE id = (changed_pricing->>'campaign_id')::uuid)
+   FROM post_ad_pricing_override_test),
+  'new campaigns snapshot changed pricing and reserve using the total advertiser cost'
 );
 
 SET LOCAL ROLE authenticated;

@@ -5,7 +5,7 @@ import { FCXAmount } from '../components/FCXAmount';
 import { showToast } from '../components/ui/Toast';
 import { formatFCX, formatUSD } from '../lib/format';
 import { haptic, hapticNotify } from '../lib/telegram';
-import { detectPostAdImageContentType, estimatePostAdViewsWithCharge, parsePostAdUrl, POST_AD_IMAGE_MAX_BYTES } from '../lib/postAds';
+import { detectPostAdImageContentType, estimatePostAdViewsFromCost, parsePostAdUrl, POST_AD_IMAGE_MAX_BYTES } from '../lib/postAds';
 import { supabase } from '../lib/supabase';
 import type { Advertiser, PlatformSettings } from '../lib/types';
 
@@ -21,7 +21,7 @@ type CampaignResult = {
   error?: string;
   error_code?: string;
   minimum_budget_usd?: number;
-  minimum_reward_usd?: number;
+  minimum_cost_per_view_usd?: number;
   available_advertising_balance_usd?: number;
   shortfall_usd?: number;
   max_views?: number;
@@ -36,7 +36,7 @@ export function PostAdCampaignEditor({ advertiser, settings, onBack, onSaved }: 
   const [description, setDescription] = useState('');
   const [postUrl, setPostUrl] = useState('');
   const [imageUrl, setImageUrl] = useState('');
-  const [reward, setReward] = useState('');
+  const [costPerView, setCostPerView] = useState('');
   const [budget, setBudget] = useState('');
   const [durationDays, setDurationDays] = useState('7');
   const [minimumBudget, setMinimumBudget] = useState(Number(settings?.post_ad_minimum_campaign_budget_usd) || 0);
@@ -76,12 +76,18 @@ export function PostAdCampaignEditor({ advertiser, settings, onBack, onSaved }: 
     return () => { active = false; };
   }, []);
 
-  const rewardFcx = Number(reward);
+  const costPerViewUsd = Number(costPerView);
   const budgetUsd = Number(budget);
   const duration = Number(durationDays);
   const estimate = useMemo(
-    () => estimatePostAdViewsWithCharge(budgetUsd, rewardFcx, usdPerFcx, platformCharge),
-    [budgetUsd, rewardFcx, usdPerFcx, platformCharge],
+    () => estimatePostAdViewsFromCost(
+      budgetUsd,
+      costPerViewUsd,
+      minimumViewCost,
+      platformCharge,
+      usdPerFcx,
+    ),
+    [budgetUsd, costPerViewUsd, minimumViewCost, platformCharge, usdPerFcx],
   );
   const normalizedPostUrl = parsePostAdUrl(postUrl);
   const normalizedImageUrl = imageUrl || null;
@@ -96,10 +102,9 @@ export function PostAdCampaignEditor({ advertiser, settings, onBack, onSaved }: 
     && description.trim().length >= 10
     && Boolean(normalizedPostUrl)
     && (!imageUrl || Boolean(normalizedImageUrl))
-    && Number.isFinite(rewardFcx) && rewardFcx > 0
-    && rewardFcx === Number(rewardFcx.toFixed(4))
-    && estimate.rewardUsdPerView >= minimumUserReward
-    && estimate.totalCostPerViewUsd >= minimumViewCost
+    && Number.isFinite(costPerViewUsd) && costPerViewUsd >= minimumViewCost
+    && costPerViewUsd === Number(costPerViewUsd.toFixed(4))
+    && estimate.rewardUsdPerView > 0
     && Number.isFinite(budgetUsd) && budgetUsd >= minimumBudget
     && budgetUsd === Number(budgetUsd.toFixed(4))
     && Number.isInteger(duration) && duration >= 1 && duration <= 90
@@ -150,7 +155,7 @@ export function PostAdCampaignEditor({ advertiser, settings, onBack, onSaved }: 
     if (!valid) {
       showToast('error', 'Check the campaign details', budgetUsd > 0 && budgetUsd < minimumBudget
         ? `The minimum campaign budget is ${formatUSD(minimumBudget)}.`
-        : 'Enter a valid title, description, HTTPS post URL, reward, budget, and duration.');
+        : 'Enter a valid title, description, HTTPS post URL, total USD cost per view, budget, and duration.');
       return;
     }
     if (budgetUsd > Number(advertiser.wallet_balance)) {
@@ -169,7 +174,7 @@ export function PostAdCampaignEditor({ advertiser, settings, onBack, onSaved }: 
     try {
       const fingerprint = JSON.stringify([
         title.trim(), description.trim(), normalizedPostUrl, normalizedImageUrl,
-        rewardFcx, budgetUsd, duration,
+        costPerViewUsd, budgetUsd, duration,
       ]);
       if (submissionKey.current?.fingerprint !== fingerprint) {
         submissionKey.current = { fingerprint, id: crypto.randomUUID() };
@@ -179,7 +184,7 @@ export function PostAdCampaignEditor({ advertiser, settings, onBack, onSaved }: 
         p_description: description.trim(),
         p_original_post_url: normalizedPostUrl,
         p_post_image_url: normalizedImageUrl,
-        p_reward_fcx: rewardFcx,
+        p_cost_per_view_usd: costPerViewUsd,
         p_budget_usd: budgetUsd,
         p_duration_days: duration,
         p_idempotency_key: submissionKey.current.id,
@@ -193,9 +198,9 @@ export function PostAdCampaignEditor({ advertiser, settings, onBack, onSaved }: 
           const currentMinimum = Number(data.minimum_budget_usd);
           throw new Error(`The minimum campaign budget is ${formatUSD(Number.isFinite(currentMinimum) && currentMinimum > 0 ? currentMinimum : minimumBudget)}.`);
         }
-        if (data.error_code === 'post_ad_reward_below_minimum') {
-          const currentMinimum = Number(data.minimum_reward_usd);
-          throw new Error(`The minimum user reward is ${formatUSD(Number.isFinite(currentMinimum) && currentMinimum > 0 ? currentMinimum : minimumUserReward)} per verified view.`);
+        if (data.error_code === 'post_ad_cost_below_minimum') {
+          const currentMinimum = Number(data.minimum_cost_per_view_usd);
+          throw new Error(`The minimum total cost is ${formatPerViewUsd(Number.isFinite(currentMinimum) && currentMinimum > 0 ? currentMinimum : minimumViewCost)} per verified view.`);
         }
         if (data.error_code === 'insufficient_advertising_balance') {
           const available = Number(data.available_advertising_balance_usd ?? advertiser.wallet_balance);
@@ -267,8 +272,8 @@ export function PostAdCampaignEditor({ advertiser, settings, onBack, onSaved }: 
             )}
           </Field>
           <div className="grid gap-4 sm:grid-cols-2">
-            <Field label="Reward per Completed View (FCX)">
-              <input value={reward} onChange={(event) => setReward(event.target.value)} inputMode="decimal" type="number" min="0.0001" step="0.0001" placeholder="25" className="input-field" />
+            <Field label="Cost per verified view (USD)">
+              <input value={costPerView} onChange={(event) => setCostPerView(event.target.value)} inputMode="decimal" type="number" min={minimumViewCost || undefined} step="0.0001" placeholder={minimumViewCost > 0 ? minimumViewCost.toFixed(4) : '0.0050'} className="input-field" />
             </Field>
             <Field label="Total Advertising Budget (USD)">
               <input value={budget} onChange={(event) => setBudget(event.target.value)} inputMode="decimal" type="number" min={minimumBudget || undefined} step="0.0001" placeholder={minimumBudget > 0 ? minimumBudget.toFixed(2) : '10.00'} className="input-field" />
@@ -277,7 +282,8 @@ export function PostAdCampaignEditor({ advertiser, settings, onBack, onSaved }: 
           {settingsReady && (
             <p className="text-xs text-muted">
               Minimum campaign budget: <span className="font-semibold text-white">{formatUSD(minimumBudget)}</span>
-              {' · '}Minimum user reward: <span className="font-semibold text-white">{formatUSD(minimumUserReward)}</span>
+              {' · '}Platform charge per view: <span className="font-semibold text-white">{formatPerViewUsd(platformCharge)}</span>
+              {' · '}Minimum user reward: <span className="font-semibold text-white">{formatPerViewUsd(minimumUserReward)}</span>
             </p>
           )}
           {budgetUsd > 0 && budgetUsd < minimumBudget && minimumBudget > 0 && (
@@ -299,19 +305,20 @@ export function PostAdCampaignEditor({ advertiser, settings, onBack, onSaved }: 
           <div className="flex items-center gap-2"><Eye className="h-4 w-4 text-brand-violet" /><h2 className="font-bold text-white">Live campaign summary</h2></div>
           <div className="grid grid-cols-2 gap-3">
             <Summary label="Maximum payable views" value={estimate.maxViews > 0 ? estimate.maxViews.toLocaleString() : '—'} />
-            <Summary label="Estimated total reward cost" value={estimate.rewardCostFcx > 0 ? `${formatFCX(estimate.rewardCostFcx)} FCX` : '—'} />
-            <Summary label="User reward per verified view" value={estimate.rewardUsdPerView > 0 ? formatUSD(estimate.rewardUsdPerView) : '—'} />
-            <Summary label="Total advertiser cost per view" value={estimate.totalCostPerViewUsd > 0 ? formatUSD(estimate.totalCostPerViewUsd) : '—'} />
-            <Summary label="Total advertiser cost (including platform charge)" value={estimate.estimatedCostUsd > 0 ? formatUSD(estimate.estimatedCostUsd) : '—'} />
+            <Summary label="Cost per verified view" value={estimate.totalCostPerViewUsd > 0 ? formatPerViewUsd(estimate.totalCostPerViewUsd) : '—'} />
+            <Summary label="User reward per verified view" value={estimate.rewardUsdPerView > 0 ? `${formatPerViewUsd(estimate.rewardUsdPerView)} (${formatFCX(estimate.rewardFcxPerView)} FCX)` : '—'} />
+            <Summary label="Platform charge per verified view" value={estimate.platformChargeUsd > 0 ? formatPerViewUsd(estimate.platformChargeUsd) : '—'} />
+            <Summary label="Estimated total user rewards" value={estimate.rewardCostFcx > 0 ? `${formatFCX(estimate.rewardCostFcx)} FCX` : '—'} />
+            <Summary label="Budget reserved" value={budgetUsd > 0 ? formatUSD(budgetUsd) : '—'} />
             <Summary label="Campaign duration" value={`${durationDays} days`} />
           </div>
           {expectedEnd && <p className="flex items-center gap-2 text-xs text-muted"><CalendarDays className="h-4 w-4 text-brand-cyan" /> Expected end after approval: {expectedEnd.toLocaleString()}</p>}
-          {estimate.maxViews === 0 && rewardFcx > 0 && budgetUsd > 0 && usdPerFcx > 0 && (
+          {estimate.maxViews === 0 && costPerViewUsd > 0 && budgetUsd > 0 && usdPerFcx > 0 && (
             <p role="alert" className="text-xs text-amber-200">The budget must cover at least one completed view at this reward rate.</p>
           )}
-          {rewardFcx > 0 && estimate.rewardUsdPerView > 0 && estimate.rewardUsdPerView < minimumUserReward && (
+          {costPerViewUsd > 0 && costPerViewUsd < minimumViewCost && minimumViewCost > 0 && (
             <p role="alert" className="text-xs text-red-200">
-              Reward is {formatUSD(estimate.rewardUsdPerView)} per view; the configured minimum is {formatUSD(minimumUserReward)}.
+              Total cost is below the configured minimum of {formatUSD(minimumViewCost)} per view.
             </p>
           )}
           <p className="flex items-start gap-2 text-xs leading-5 text-muted"><ShieldCheck className="mt-0.5 h-4 w-4 shrink-0 text-brand-success" />Reward eligibility is confirmed server-side. Submitted campaigns remain hidden from users until an administrator approves them.</p>
@@ -332,4 +339,13 @@ function Field({ label, children }: { label: string; children: ReactNode }) {
 
 function Summary({ label, value }: { label: string; value: string }) {
   return <div className="rounded-xl border border-white/5 bg-ink/60 p-3"><p className="text-[11px] text-muted">{label}</p><p className="mt-1 text-sm font-bold text-white">{value}</p></div>;
+}
+
+function formatPerViewUsd(amount: number): string {
+  return new Intl.NumberFormat('en-US', {
+    style: 'currency',
+    currency: 'USD',
+    minimumFractionDigits: 4,
+    maximumFractionDigits: 4,
+  }).format(amount);
 }

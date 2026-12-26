@@ -1,6 +1,6 @@
 BEGIN;
 
-SELECT plan(23);
+SELECT plan(27);
 
 SET LOCAL request.jwt.claim.role = 'service_role';
 
@@ -37,6 +37,7 @@ DECLARE
   v_claim jsonb;
   v_duplicate_claim jsonb;
   v_duplicate_submission jsonb;
+  v_high_cost_submission jsonb;
   v_pricing_submission jsonb;
   v_below_minimum_reward jsonb;
   v_unauthorized jsonb;
@@ -58,28 +59,34 @@ BEGIN
     'request.jwt.claim.sub', '00000000-0000-0000-0000-000000009501', true
   );
   v_below_minimum_reward := public.create_post_ad_campaign(
-    'Below minimum reward', 'This reward is below the configured minimum',
-    'https://example.com/below-minimum-reward', NULL, 3, 0.10, 7
+    'Below minimum cost', 'This total cost is below the configured minimum',
+    'https://example.com/below-minimum-cost', NULL, 0.0049, 0.10, 7, NULL
   );
   INSERT INTO telegram_post_ad_test_state VALUES ('below_minimum_reward', v_below_minimum_reward);
   v_pricing_submission := public.create_post_ad_campaign(
-    'Pricing and idempotency', 'Checks platform charge and duplicate reservation',
-    'https://example.com/pricing-idempotency', NULL, 3.1, 0.10, 7,
+    'Pricing and idempotency', 'Checks total cost and duplicate reservation',
+    'https://example.com/pricing-idempotency', NULL, 0.005, 0.10, 7,
     '00000000-0000-0000-0000-000000009510'
   );
   INSERT INTO telegram_post_ad_test_state VALUES ('pricing_submission', v_pricing_submission);
   v_duplicate_submission := public.create_post_ad_campaign(
-    'Pricing and idempotency', 'Checks platform charge and duplicate reservation',
-    'https://example.com/pricing-idempotency', NULL, 3.1, 0.10, 7,
+    'Pricing and idempotency', 'Checks total cost and duplicate reservation',
+    'https://example.com/pricing-idempotency', NULL, 0.005, 0.10, 7,
     '00000000-0000-0000-0000-000000009510'
   );
   INSERT INTO telegram_post_ad_test_state VALUES ('duplicate_submission', v_duplicate_submission);
+  v_high_cost_submission := public.create_post_ad_campaign(
+    'Higher verified-view cost', 'A higher total cost must deduct the same fixed platform charge',
+    'https://example.com/higher-cost', NULL, 0.01, 0.10, 7,
+    '00000000-0000-0000-0000-000000009511'
+  );
+  INSERT INTO telegram_post_ad_test_state VALUES ('high_cost_submission', v_high_cost_submission);
 
   v_result := public.create_post_ad_campaign(
     'Telegram Post A', 'Description for Telegram Post Ad A',
     'https://example.com/telegram-post-a',
     NULL,
-    25, 0.10, 7
+    0.0269, 0.10, 7, NULL
   );
   IF v_result->>'success' <> 'true' THEN RAISE EXCEPTION 'Fixture campaign A creation failed: %', v_result; END IF;
   INSERT INTO telegram_post_ad_test_state VALUES ('campaign_a', v_result);
@@ -88,7 +95,7 @@ BEGIN
     'Telegram Post B', 'Description for Telegram Post Ad B',
     'https://example.com/telegram-post-b',
     NULL,
-    25, 0.10, 7
+    0.0269, 0.10, 7, NULL
   );
   IF v_result->>'success' <> 'true' THEN RAISE EXCEPTION 'Fixture campaign B creation failed: %', v_result; END IF;
   INSERT INTO telegram_post_ad_test_state VALUES ('campaign_b', v_result);
@@ -97,7 +104,7 @@ BEGIN
     'Pending Telegram Post', 'Unapproved campaign must not be delivered',
     'https://example.com/pending-telegram-post',
     NULL,
-    25, 0.10, 7
+    0.0269, 0.10, 7, NULL
   );
   IF v_result->>'success' <> 'true' THEN RAISE EXCEPTION 'Fixture pending campaign creation failed: %', v_result; END IF;
   INSERT INTO telegram_post_ad_test_state VALUES ('campaign_pending', v_result);
@@ -169,6 +176,14 @@ BEGIN
   );
   IF v_claim->>'success' <> 'true' THEN RAISE EXCEPTION 'Eligible Telegram claim failed: %', v_claim; END IF;
   INSERT INTO telegram_post_ad_test_state VALUES ('viewer_one_claim', v_claim);
+  INSERT INTO telegram_post_ad_test_state VALUES (
+    'campaign_a_spent_after_claim',
+    jsonb_build_object('spent', (
+      SELECT spent FROM public.campaigns
+      WHERE id = (SELECT (value->>'campaign_id')::uuid
+                  FROM telegram_post_ad_test_state WHERE key = 'campaign_a')
+    ))
+  );
   SELECT completion_id INTO v_completion_id FROM public.task_sessions WHERE id = v_session_id;
   INSERT INTO telegram_post_ad_test_state VALUES (
     'viewer_one_completion', jsonb_build_object('id', v_completion_id)
@@ -331,6 +346,26 @@ SELECT is(
   1::bigint,
   'existing advertiser financial ledger is settled exactly once'
 );
+SELECT is(
+  (SELECT amount_usd FROM private.post_ad_financial_ledger
+   WHERE entry_type = 'view_reward'
+     AND reference_id = (SELECT (value->>'id')::uuid FROM telegram_post_ad_test_state WHERE key = 'viewer_one_completion')),
+  0.025::numeric,
+  'new settlement records only the user reward USD amount'
+);
+SELECT is(
+  (SELECT amount_usd FROM private.post_ad_financial_ledger
+   WHERE entry_type = 'platform_charge'
+     AND reference_id = (SELECT (value->>'id')::uuid FROM telegram_post_ad_test_state WHERE key = 'viewer_one_completion')),
+  0.0019::numeric,
+  'new settlement records only the platform charge'
+);
+SELECT is(
+  (SELECT (value->>'spent')::numeric
+   FROM telegram_post_ad_test_state WHERE key = 'campaign_a_spent_after_claim'),
+  0.0269::numeric,
+  'campaign settlement accounts the full advertiser cost per verified view'
+);
 SELECT ok(
   (SELECT value->>'success' = 'false'
    FROM telegram_post_ad_test_state WHERE key = 'viewer_one_duplicate_claim')
@@ -394,9 +429,9 @@ SELECT ok(
 );
 SELECT ok(
   (SELECT value->>'success' = 'false'
-      AND value->>'error_code' = 'post_ad_reward_below_minimum'
+      AND value->>'error_code' = 'post_ad_cost_below_minimum'
    FROM telegram_post_ad_test_state WHERE key = 'below_minimum_reward'),
-  'rewards below the configured minimum are rejected'
+  'total advertiser costs below the configured minimum are rejected'
 );
 SELECT ok(
   (SELECT value->>'success' = 'true'
@@ -410,12 +445,21 @@ SELECT ok(
   (SELECT count(*) = 1 FROM private.post_ad_financial_ledger
    WHERE submission_key = '00000000-0000-0000-0000-000000009510'
      AND entry_type = 'reservation'),
-  'platform charge affects maximum views and duplicate submits reserve once'
+  'total advertiser cost determines maximum views and duplicate submits reserve once'
+);
+SELECT ok(
+  (SELECT value->>'success' = 'true'
+      AND (value->>'max_views')::integer = 10
+      AND (value->>'reward_fcx')::numeric = 8.1
+      AND (value->>'user_reward_usd')::numeric = 0.0081
+      AND (value->>'platform_charge_per_view_usd')::numeric = 0.0019
+   FROM telegram_post_ad_test_state WHERE key = 'high_cost_submission'),
+  'a $0.0100 cost allocates $0.0081 to user reward and $0.0019 to platform charge'
 );
 SELECT is(
   (SELECT wallet_balance FROM public.advertisers
    WHERE user_id = '00000000-0000-0000-0000-000000009501'),
-  10 - 0.1 - 0.1 - 0.1 - 0.1::numeric,
+  10 - 0.1 - 0.1 - 0.1 - 0.1 - 0.1::numeric,
   'duplicate submission does not deduct advertiser funds twice'
 );
 
