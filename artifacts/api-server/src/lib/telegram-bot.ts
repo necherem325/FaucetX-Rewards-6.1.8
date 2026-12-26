@@ -218,8 +218,11 @@ export async function sendTelegramCampaignMessageWithId(
 export async function deleteTelegramMessage(
   chatId: number | string,
   messageId: number,
-): Promise<boolean> {
-  if (!BOT_TOKEN || !Number.isSafeInteger(messageId) || messageId <= 0) return false;
+): Promise<{ success: boolean; errorDescription?: string }> {
+  if (!BOT_TOKEN) return { success: false, errorDescription: "Telegram bot is not configured." };
+  if (!Number.isSafeInteger(messageId) || messageId <= 0) {
+    return { success: false, errorDescription: "Invalid Telegram message ID." };
+  }
   try {
     const response = await fetch(`${BASE_URL}/deleteMessage`, {
       method: "POST",
@@ -230,10 +233,21 @@ export async function deleteTelegramMessage(
     const payload = await response.json().catch(() => null) as {
       ok?: boolean;
       result?: boolean;
+      description?: string;
     } | null;
-    return response.ok && payload?.ok === true && payload.result === true;
-  } catch {
-    return false;
+    const success = response.ok && payload?.ok === true && payload.result === true;
+    if (success) return { success: true };
+    return {
+      success: false,
+      errorDescription: typeof payload?.description === "string"
+        ? payload.description.slice(0, 300)
+        : `Telegram returned HTTP ${response.status}.`,
+    };
+  } catch (error) {
+    return {
+      success: false,
+      errorDescription: error instanceof Error ? error.message.slice(0, 300) : "Telegram request failed.",
+    };
   }
 }
 

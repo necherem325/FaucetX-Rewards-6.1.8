@@ -130,10 +130,27 @@ test("campaign wizard cleanup deletes only tracked prompt and answer and continu
     async (_chatId, messageId) => {
       deleted.push(messageId);
       if (messageId === 456) throw new Error("message is no longer deletable");
-      return true;
+      return { success: true };
     },
+    { campaignType: "group", step: "title" },
   );
   assert.deepEqual(deleted, [456, 789]);
+
+  const failed: number[] = [];
+  await cleanupTelegramWizardMessages(
+    123,
+    654,
+    987,
+    async (_chatId, messageId) => {
+      failed.push(messageId);
+      return {
+        success: false,
+        errorDescription: "message can't be deleted",
+      };
+    },
+    { campaignType: "group", step: "description" },
+  );
+  assert.deepEqual(failed, [654, 987]);
 
   const duplicate: number[] = [];
   await cleanupTelegramWizardMessages(
@@ -142,8 +159,9 @@ test("campaign wizard cleanup deletes only tracked prompt and answer and continu
     456,
     async (_chatId, messageId) => {
       duplicate.push(messageId);
-      return true;
+      return { success: true };
     },
+    { campaignType: "group", step: "title" },
   );
   assert.deepEqual(duplicate, [456]);
 });

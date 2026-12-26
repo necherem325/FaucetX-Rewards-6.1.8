@@ -4,25 +4,52 @@ export async function cleanupTelegramWizardMessages(
   chatId: number,
   promptMessageId: number | null | undefined,
   responseMessageId: number | undefined,
-  removeMessage: (chatId: number | string, messageId: number) => Promise<boolean>,
+  removeMessage: (
+    chatId: number | string,
+    messageId: number,
+  ) => Promise<{ success: boolean; errorDescription?: string }>,
+  context: { campaignType: string; step: string },
 ): Promise<void> {
-  const messageIds = [...new Set(
-    [promptMessageId, responseMessageId]
-      .filter((messageId): messageId is number =>
-        Number.isSafeInteger(messageId) && Number(messageId) > 0),
-  )];
-  for (const messageId of messageIds) {
+  const currentPromptMessageId = isMessageId(promptMessageId) ? promptMessageId : undefined;
+  const currentUserResponseMessageId = isMessageId(responseMessageId)
+    ? responseMessageId
+    : undefined;
+  const messages = [
+    ...(currentPromptMessageId === undefined
+      ? []
+      : [{ kind: "bot_prompt" as const, id: currentPromptMessageId }]),
+    ...(currentUserResponseMessageId === undefined ||
+        currentUserResponseMessageId === currentPromptMessageId
+      ? []
+      : [{ kind: "user_response" as const, id: currentUserResponseMessageId }]),
+  ];
+  for (const message of messages) {
+    let result: { success: boolean; errorDescription?: string };
     try {
-      if (!await removeMessage(chatId, messageId)) {
-        console.warn("Telegram campaign wizard message cleanup was not permitted");
-      }
+      result = await removeMessage(chatId, message.id);
     } catch (error) {
-      console.warn(
-        "Telegram campaign wizard message cleanup failed",
-        error instanceof Error ? error.message : "Unknown Telegram deletion error",
-      );
+      result = {
+        success: false,
+        errorDescription: error instanceof Error ? error.message : "Telegram deletion failed.",
+      };
     }
+    console.info({
+      event: "telegram_campaign_wizard_message_cleanup",
+      campaign_type: context.campaignType,
+      wizard_step: context.step,
+      chat_id: chatId,
+      bot_prompt_message_id: currentPromptMessageId ?? null,
+      user_response_message_id: currentUserResponseMessageId ?? null,
+      deletion_target: message.kind,
+      deletion_message_id: message.id,
+      deletion_succeeded: result.success,
+      ...(result.errorDescription ? { telegram_api_error_description: result.errorDescription } : {}),
+    });
   }
+}
+
+function isMessageId(messageId: number | null | undefined): messageId is number {
+  return Number.isSafeInteger(messageId) && Number(messageId) > 0;
 }
 
 export async function trackTelegramWizardPrompt(
@@ -30,6 +57,7 @@ export async function trackTelegramWizardPrompt(
   wizardId: string,
   version: number,
   messageId: number,
+  context: { campaignType: string; step: string; chatId: number },
 ): Promise<void> {
   const { data, error } = await admin
     .from("telegram_advertiser_wizards")
@@ -37,12 +65,21 @@ export async function trackTelegramWizardPrompt(
     .eq("id", wizardId)
     .eq("version", version)
     .eq("status", "collecting")
-    .select("id")
+    .select("setup_prompt_message_id")
     .maybeSingle();
-  if (error || !data) {
-    console.warn(
-      "Telegram campaign prompt message could not be tracked",
-      error?.message ?? "The active wizard was not found",
-    );
+  const tracked = !error && data?.setup_prompt_message_id === messageId;
+  console.info({
+    event: "telegram_campaign_wizard_prompt_tracking",
+    campaign_type: context.campaignType,
+    wizard_step: context.step,
+    chat_id: context.chatId,
+    bot_prompt_message_id: messageId,
+    prompt_tracking_succeeded: tracked,
+    ...(!tracked
+      ? { tracking_error_description: error?.message ?? "Prompt ID was not persisted on the active wizard." }
+      : {}),
+  });
+  if (!tracked) {
+    console.error("Telegram campaign prompt tracking failed; the wizard may not be able to delete this prompt.");
   }
 }

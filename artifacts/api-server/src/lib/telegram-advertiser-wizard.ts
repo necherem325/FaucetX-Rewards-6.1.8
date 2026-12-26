@@ -224,6 +224,7 @@ async function sendWizardStep(
     wizard.setup_prompt_message_id,
     responseMessageId,
     deleteTelegramMessage,
+    { campaignType: wizard.campaign_type, step: wizard.step },
   );
   const sent = wizard.campaign_type === "channel" || wizard.campaign_type === "group"
     ? await sendTelegramCampaignMessageWithId(
@@ -237,7 +238,11 @@ async function sendWizardStep(
       stepMarkup(wizard),
     );
   if (!sent) throw new Error("Unable to send the next campaign setup question.");
-  await trackTelegramWizardPrompt(linked.admin, wizard.id, wizard.version, sent.message_id);
+  await trackTelegramWizardPrompt(linked.admin, wizard.id, wizard.version, sent.message_id, {
+    campaignType: wizard.campaign_type,
+    step: wizard.step,
+    chatId,
+  });
   if (wizard.step === "verify_admin") {
     logger.info({ request_id: requestId, stage: "campaign_setup_prompt_sent", action: "telegram_wizard_bot_identity" }, "Telegram campaign setup prompt sent");
   }
@@ -877,7 +882,11 @@ export async function handleTelegramAdvertiserWizard(
       ? await sendTelegramCampaignMessageWithId(chatId, introduction, { replyMarkup: controls })
       : await sendTelegramMessageWithId(chatId, introduction, { replyMarkup: controls });
     if (!sent) throw new Error("Unable to send the campaign setup question.");
-    await trackTelegramWizardPrompt(linked.admin, data.wizard_id, 0, sent.message_id);
+    await trackTelegramWizardPrompt(linked.admin, data.wizard_id, 0, sent.message_id, {
+      campaignType: type,
+      step: "title",
+      chatId,
+    });
     if (type === "channel" || type === "group") {
       logger.info({ request_id: requestId, stage: "campaign_setup_prompt_sent", action: "start_telegram_advertiser_wizard", campaign_type: type }, "Telegram campaign setup prompt sent");
     }
@@ -941,6 +950,7 @@ export async function handleTelegramAdvertiserWizard(
       wizard.setup_prompt_message_id,
       responseMessageId,
       deleteTelegramMessage,
+      { campaignType: wizard.campaign_type, step: wizard.step },
     );
     return false;
   }
@@ -954,6 +964,7 @@ export async function handleTelegramAdvertiserWizard(
       wizard.setup_prompt_message_id,
       responseMessageId,
       deleteTelegramMessage,
+      { campaignType: wizard.campaign_type, step: wizard.step },
     );
     await sendTelegramMessage(
       chatId,
@@ -973,6 +984,7 @@ export async function handleTelegramAdvertiserWizard(
         wizard.setup_prompt_message_id,
         responseMessageId,
         deleteTelegramMessage,
+        { campaignType: wizard.campaign_type, step: wizard.step },
       );
       const text = wizard.campaign_type === "bot"
         ? "<b>↩️ Returned to New Ad</b>\n\n<i>This campaign setup is closed. No campaign was submitted; start a new setup when you are ready.</i>"

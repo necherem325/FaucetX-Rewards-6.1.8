@@ -363,6 +363,7 @@ async function showWizard(
     wizard.setup_prompt_message_id,
     responseMessageId,
     deleteTelegramMessage,
+    { campaignType: "post_ad", step: wizard.step },
   );
   const text = wizard.step === "review"
     ? `${prefix}${telegramPostAdWizardSummary(wizard.draft, Boolean(wizard.admin_test_mode))}`
@@ -373,7 +374,11 @@ async function showWizard(
     { replyMarkup: wizard.step === "review" ? reviewMarkup(wizard) : stepMarkup(wizard.step) },
   );
   if (!sent) throw new Error("Unable to send the next Post Ad setup question.");
-  await trackTelegramWizardPrompt(getAdminClient(), wizard.id, wizard.version, sent.message_id);
+  await trackTelegramWizardPrompt(getAdminClient(), wizard.id, wizard.version, sent.message_id, {
+    campaignType: "post_ad",
+    step: wizard.step,
+    chatId,
+  });
 }
 
 async function startWizard(
@@ -420,7 +425,11 @@ async function startWizard(
     { replyMarkup: stepMarkup(wizard.step) },
   );
   if (!sent) throw new Error("Unable to send the Post Ad setup question.");
-  await trackTelegramWizardPrompt(linked.admin, wizard.id, wizard.version, sent.message_id);
+  await trackTelegramWizardPrompt(linked.admin, wizard.id, wizard.version, sent.message_id, {
+    campaignType: "post_ad",
+    step: wizard.step,
+    chatId,
+  });
 }
 
 async function cancelWizard(
@@ -441,6 +450,7 @@ async function cancelWizard(
     wizard.setup_prompt_message_id,
     responseMessageId,
     deleteTelegramMessage,
+    { campaignType: "post_ad", step: wizard.step },
   );
   const menu = telegramAdvertiserMenu("📊 Ads");
   await sendTelegramMessage(
@@ -466,6 +476,7 @@ async function handleText(
       wizard.setup_prompt_message_id,
       responseMessageId,
       deleteTelegramMessage,
+      { campaignType: "post_ad", step: wizard.step },
     );
     return false;
   }
@@ -589,6 +600,7 @@ export async function handleTelegramPostAdWizardMessage(
       wizard.setup_prompt_message_id,
       message.message_id,
       deleteTelegramMessage,
+      { campaignType: "post_ad", step: wizard.step },
     );
     return false;
   }
