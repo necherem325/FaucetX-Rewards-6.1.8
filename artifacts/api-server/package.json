@@ -12,6 +12,7 @@
     "test:telegram-reaction": "node --experimental-strip-types --test tests/telegram-reaction.test.ts",
     "test:telegram-advertiser-menu": "node --experimental-strip-types --test tests/telegram-advertiser-menu.test.ts",
     "test:telegram-advertiser": "node --experimental-strip-types --test tests/telegram-advertiser-menu.test.ts tests/telegram-advertiser-wizard.test.ts tests/telegram-campaign-notification-worker.test.ts tests/cron-authorization.test.ts",
+    "test:telegram-post-ad-format": "node --experimental-strip-types --test tests/telegram-post-ad-format.test.ts",
     "test:telegram-task-flow": "node --experimental-strip-types --test tests/telegram-task-format.test.ts",
     "test:ton-connect": "node --experimental-strip-types --test tests/ton-connect-deposit.test.ts",
     "test:offerwallme": "node --experimental-strip-types --test tests/offerwallme.test.ts tests/offerwallme-api.test.ts",

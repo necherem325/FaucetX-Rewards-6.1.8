@@ -282,6 +282,20 @@ export async function editTelegramMessage(
   })) !== null;
 }
 
+export async function editTelegramMessageText(
+  chatId: number | string,
+  messageId: number,
+  text: string,
+): Promise<boolean> {
+  return (await telegramRequest("editMessageText", {
+    chat_id: chatId,
+    message_id: messageId,
+    text,
+    parse_mode: "HTML",
+    disable_web_page_preview: true,
+  })) !== null;
+}
+
 export async function answerTelegramCallback(callbackQueryId: string, text?: string): Promise<void> {
   await telegramRequest("answerCallbackQuery", {
     callback_query_id: callbackQueryId,

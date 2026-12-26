@@ -1,7 +1,7 @@
 import { supabase } from './supabase';
-import { estimatePostAdViews, parsePostAdUrl } from './postAdValidation';
+import { detectPostAdImageContentType, estimatePostAdViews, estimatePostAdViewsWithCharge, POST_AD_IMAGE_MAX_BYTES, parsePostAdUrl } from './postAdValidation';
 import type { PostAdCampaign, PostAdViewSession } from './types';
-export { estimatePostAdViews, parsePostAdUrl } from './postAdValidation';
+export { detectPostAdImageContentType, estimatePostAdViews, estimatePostAdViewsWithCharge, POST_AD_IMAGE_MAX_BYTES, parsePostAdUrl } from './postAdValidation';
 
 type JsonRecord = Record<string, unknown>;
 

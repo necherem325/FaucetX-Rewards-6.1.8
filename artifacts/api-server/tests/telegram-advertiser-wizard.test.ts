@@ -166,6 +166,26 @@ test("campaign wizard cleanup deletes only tracked prompt and answer and continu
   assert.deepEqual(duplicate, [456]);
 });
 
+test("wizard cleanup uses per-session prompt and response IDs for every campaign type", async () => {
+  for (const campaignType of ["channel", "group", "bot", "post_ad"]) {
+    const deleted: Array<{ chatId: number | string; messageId: number }> = [];
+    await cleanupTelegramWizardMessages(
+      500 + campaignType.length,
+      100 + campaignType.length,
+      200 + campaignType.length,
+      async (chatId, messageId) => {
+        deleted.push({ chatId, messageId });
+        return { success: true };
+      },
+      { campaignType, step: "description" },
+    );
+    assert.deepEqual(deleted, [
+      { chatId: 500 + campaignType.length, messageId: 100 + campaignType.length },
+      { chatId: 500 + campaignType.length, messageId: 200 + campaignType.length },
+    ]);
+  }
+});
+
 test("Skip callbacks are compact and reject malformed or unknown actions", () => {
   const wizardId = "01234567-89ab-cdef-0123-456789abcdef";
   assert.deepEqual(parseTelegramAdvertiserSkipCallback(`adw:${wizardId}:42:r`), {

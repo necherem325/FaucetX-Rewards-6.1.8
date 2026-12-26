@@ -1,6 +1,6 @@
 BEGIN;
 
-SELECT plan(19);
+SELECT plan(23);
 
 SET LOCAL request.jwt.claim.role = 'service_role';
 
@@ -36,6 +36,9 @@ DECLARE
   v_open jsonb;
   v_claim jsonb;
   v_duplicate_claim jsonb;
+  v_duplicate_submission jsonb;
+  v_pricing_submission jsonb;
+  v_below_minimum_reward jsonb;
   v_unauthorized jsonb;
   v_skip jsonb;
   v_report jsonb;
@@ -54,10 +57,28 @@ BEGIN
   PERFORM set_config(
     'request.jwt.claim.sub', '00000000-0000-0000-0000-000000009501', true
   );
+  v_below_minimum_reward := public.create_post_ad_campaign(
+    'Below minimum reward', 'This reward is below the configured minimum',
+    'https://example.com/below-minimum-reward', NULL, 3, 0.10, 7
+  );
+  INSERT INTO telegram_post_ad_test_state VALUES ('below_minimum_reward', v_below_minimum_reward);
+  v_pricing_submission := public.create_post_ad_campaign(
+    'Pricing and idempotency', 'Checks platform charge and duplicate reservation',
+    'https://example.com/pricing-idempotency', NULL, 3.1, 0.10, 7,
+    '00000000-0000-0000-0000-000000009510'
+  );
+  INSERT INTO telegram_post_ad_test_state VALUES ('pricing_submission', v_pricing_submission);
+  v_duplicate_submission := public.create_post_ad_campaign(
+    'Pricing and idempotency', 'Checks platform charge and duplicate reservation',
+    'https://example.com/pricing-idempotency', NULL, 3.1, 0.10, 7,
+    '00000000-0000-0000-0000-000000009510'
+  );
+  INSERT INTO telegram_post_ad_test_state VALUES ('duplicate_submission', v_duplicate_submission);
+
   v_result := public.create_post_ad_campaign(
     'Telegram Post A', 'Description for Telegram Post Ad A',
     'https://example.com/telegram-post-a',
-    'https://example.com/telegram-post-a.jpg',
+    NULL,
     25, 0.10, 7
   );
   IF v_result->>'success' <> 'true' THEN RAISE EXCEPTION 'Fixture campaign A creation failed: %', v_result; END IF;
@@ -256,13 +277,9 @@ SELECT ok(
   'bot receives the original public post URL'
 );
 SELECT ok(
-  (SELECT value->'campaign'->>'post_image_url' = 'https://example.com/telegram-post-a.jpg'
-   FROM telegram_post_ad_test_state WHERE key = 'viewer_one_browse')
-  OR
   (SELECT value->'campaign'->>'post_image_url' IS NULL
-     AND value->'campaign'->>'original_post_url' = 'https://example.com/telegram-post-b'
    FROM telegram_post_ad_test_state WHERE key = 'viewer_one_browse'),
-  'optional image data is returned with campaign details'
+  'campaign delivery handles the optional absence of a post image'
 );
 SELECT is(
   (SELECT (value->'campaign'->>'view_seconds')::integer
@@ -295,6 +312,11 @@ SELECT is(
   (SELECT earned_balance FROM public.profiles WHERE telegram_id = 99502),
   25::numeric,
   'valid claim credits the existing Earned Balance'
+);
+SELECT is(
+  (SELECT wallet_balance FROM public.profiles WHERE telegram_id = 99502),
+  0::numeric,
+  'Post Ad settlement does not also credit the wallet balance'
 );
 SELECT is(
   (SELECT count(*) FROM public.task_completions
@@ -369,6 +391,32 @@ SELECT ok(
     'EXECUTE'
   ),
   'existing mini-app settlement permissions remain independently defined'
+);
+SELECT ok(
+  (SELECT value->>'success' = 'false'
+      AND value->>'error_code' = 'post_ad_reward_below_minimum'
+   FROM telegram_post_ad_test_state WHERE key = 'below_minimum_reward'),
+  'rewards below the configured minimum are rejected'
+);
+SELECT ok(
+  (SELECT value->>'success' = 'true'
+      AND (value->>'max_views')::integer = 20
+      AND (value->>'cost_per_view_usd')::numeric = 0.005
+   FROM telegram_post_ad_test_state WHERE key = 'pricing_submission')
+  AND
+  (SELECT value->>'success' = 'true' AND value->>'duplicate' = 'true'
+   FROM telegram_post_ad_test_state WHERE key = 'duplicate_submission')
+  AND
+  (SELECT count(*) = 1 FROM private.post_ad_financial_ledger
+   WHERE submission_key = '00000000-0000-0000-0000-000000009510'
+     AND entry_type = 'reservation'),
+  'platform charge affects maximum views and duplicate submits reserve once'
+);
+SELECT is(
+  (SELECT wallet_balance FROM public.advertisers
+   WHERE user_id = '00000000-0000-0000-0000-000000009501'),
+  10 - 0.1 - 0.1 - 0.1 - 0.1::numeric,
+  'duplicate submission does not deduct advertiser funds twice'
 );
 
 SELECT * FROM finish();

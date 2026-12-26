@@ -4,8 +4,9 @@ import {
   sendTelegramPhoto,
 } from "./telegram-bot.js";
 import { getAdminClient } from "./supabaseAdmin.js";
-import { showTelegramEarningMenu } from "./telegram-task-bot.js";
+import { showTelegramEarningMenu, showTelegramHome } from "./telegram-task-bot.js";
 import { telegramBotAdminState } from "./telegram-bot-admin-mode.js";
+import { telegramPostAdNoTaskResponse } from "./telegram-post-ad-format.js";
 
 type JsonRecord = Record<string, unknown>;
 
@@ -41,7 +42,7 @@ const REPORT_REASON_BY_CALLBACK_CODE = Object.fromEntries(
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const POST_AD_CALLBACK =
-  /^pa:(start|view|skip|claim|report|reason|again):([0-9a-f-]{36}|earning):([0-9a-z]{1,7})(?::([bmio]))?$/i;
+  /^pa:(start|view|skip|claim|report|reason|again):([0-9a-f-]{36}|earning|home):([0-9a-z]{1,7})(?::([bmio]))?$/i;
 
 function record(value: unknown): JsonRecord | null {
   if (typeof value === "string") {
@@ -215,7 +216,13 @@ async function rpc(
   args: Record<string, unknown>,
 ): Promise<JsonRecord> {
   const { data, error } = await admin.rpc(name, args);
-  if (error) throw new Error(`Telegram Post Ad request failed (${error.code ?? "database"}).`);
+  if (error) {
+    console.error("Telegram Post Ad RPC failed", {
+      rpc: name,
+      database_error_code: error.code ?? "unknown",
+    });
+    throw new Error(`Telegram Post Ad request failed (${error.code ?? "database"}).`);
+  }
   const result = record(data);
   if (!result) throw new Error("Telegram Post Ad service returned invalid data.");
   return result;
@@ -278,25 +285,16 @@ async function showNext(chatId: number, result: JsonRecord, notice?: string): Pr
     throw new Error(typeof result.error === "string" ? result.error : "Post Ad browsing is unavailable.");
   }
   if (result.no_posts === true) {
-    const emptyMessage = result.admin_test === true
-      ? "No isolated test posts are available right now."
-      : "No sponsored posts are available right now.";
+    const response = telegramPostAdNoTaskResponse(
+      result.browse_id,
+      result.version,
+      result.admin_test === true,
+      notice,
+    );
     await sendTelegramMessage(
       chatId,
-      `${notice ? `${escapeHtml(notice)}\n\n` : ""}${emptyMessage}`,
-      {
-        replyMarkup: inline([
-          [{
-            text: "🔄 Try Again",
-            callback_data: telegramPostAdCallbackData(
-              "again",
-              result.browse_id,
-              result.version,
-            ),
-          }],
-          [{ text: "💸 Back to Start Earning", callback_data: "pa:again:earning:0" }],
-        ]),
-      },
+      response.text,
+      { replyMarkup: response.replyMarkup },
     );
     return;
   }
@@ -363,6 +361,10 @@ export async function handleTelegramPostAdCallback(
 
   if (action === "again" && browseId === "earning") {
     await showTelegramEarningMenu(query.from.id);
+    return true;
+  }
+  if (action === "again" && browseId === "home") {
+    await showTelegramHome(query.from.id);
     return true;
   }
   if (!browseId || !UUID.test(browseId) || !versionText) {

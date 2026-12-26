@@ -728,6 +728,40 @@ router.put("/admin/settings", async (req: Request, res: Response) => {
       }
     }
 
+    const postAdPricingSettingKeys = [
+      "post_ad_minimum_cost_per_view_usd",
+      "post_ad_platform_charge_per_view_usd",
+      "post_ad_minimum_campaign_budget_usd",
+    ];
+    if (postAdPricingSettingKeys.some((key) => key in payload)) {
+      const { data: current, error: settingsError } = await admin
+        .from("platform_settings")
+        .select(postAdPricingSettingKeys.join(","))
+        .eq("id", 1)
+        .single();
+      if (settingsError || !current) {
+        throw Object.assign(new Error("Could not load current View Post pricing settings"), { status: 500 });
+      }
+      const next = Object.assign({}, current, payload) as Record<string, unknown>;
+      const minimumCost = next["post_ad_minimum_cost_per_view_usd"];
+      const platformCharge = next["post_ad_platform_charge_per_view_usd"];
+      const minimumBudget = next["post_ad_minimum_campaign_budget_usd"];
+      if (
+        typeof minimumCost !== "number" || !Number.isFinite(minimumCost) || minimumCost <= 0 ||
+        Number(minimumCost.toFixed(4)) !== minimumCost ||
+        typeof platformCharge !== "number" || !Number.isFinite(platformCharge) ||
+        platformCharge < 0 || Number(platformCharge.toFixed(4)) !== platformCharge ||
+        platformCharge >= minimumCost ||
+        typeof minimumBudget !== "number" || !Number.isFinite(minimumBudget) ||
+        minimumBudget <= 0 || Number(minimumBudget.toFixed(4)) !== minimumBudget
+      ) {
+        throw Object.assign(
+          new Error("View Post prices must use at most four decimals, with positive minimum cost and budget and a platform charge below the minimum total cost"),
+          { status: 400 },
+        );
+      }
+    }
+
     for (const key of DAILY_MISSION_BOOLEAN_SETTINGS) {
       if (key in payload && typeof payload[key] !== "boolean") {
         throw Object.assign(new Error(`${key} must be a boolean`), { status: 400 });

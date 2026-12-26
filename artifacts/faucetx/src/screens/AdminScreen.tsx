@@ -778,6 +778,22 @@ function EconomyTab() {
         {field('telegram_bot_platform_charge_usd', 'Platform charge / verified completion (USD)', { step: 0.00001, min: 0 })}
       </Section>
 
+      <Section id="post-ad-pricing" title="View Post Campaigns" icon={DollarSign}>
+        <p className="text-xs leading-5 text-muted">
+          The minimum user reward is the minimum total cost per verified view minus the platform charge. Post Ad campaign creation and settlement use these same values.
+        </p>
+        {field('post_ad_minimum_cost_per_view_usd', 'Minimum total cost per verified view (USD)', { step: 0.0001, min: 0.0001 })}
+        {field('post_ad_platform_charge_per_view_usd', 'Platform charge per verified view (USD)', { step: 0.0001, min: 0 })}
+        {field('post_ad_minimum_campaign_budget_usd', 'Minimum View Post campaign budget (USD)', { step: 0.0001, min: 0.0001 })}
+        {draft.post_ad_minimum_cost_per_view_usd != null && draft.post_ad_platform_charge_per_view_usd != null && (
+          <p className="text-xs text-muted">
+            Minimum user reward: <strong className="text-white">
+              ${(draft.post_ad_minimum_cost_per_view_usd - draft.post_ad_platform_charge_per_view_usd).toFixed(4)} USD
+            </strong>
+          </p>
+        )}
+      </Section>
+
       <Section id="cpx" title="CPX Research Surveys" icon={BarChart3}>
         {field('cpx_enabled', 'CPX Surveys Enabled', { type: 'toggle' })}
         {field('cpx_reward_share', 'User Reward Share', { step: 0.01, min: 0, max: 1 })}

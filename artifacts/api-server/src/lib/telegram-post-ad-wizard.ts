@@ -3,6 +3,7 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import {
   deleteTelegramMessage,
   downloadTelegramFile,
+  editTelegramMessageText,
   sendTelegramMessage,
   sendTelegramMessageWithId,
 } from "./telegram-bot.js";
@@ -167,10 +168,23 @@ function escapeOptional(value: unknown): string {
     : "Not provided";
 }
 
-export function telegramPostAdWizardSummary(draft: JsonRecord, testMode = false): string {
+export function telegramPostAdWizardSummary(
+  draft: JsonRecord,
+  testMode = false,
+  pricing?: PostAdPricing,
+): string {
   const image = typeof draft.post_image_url === "string" && draft.post_image_url
     ? "Uploaded"
     : "Not provided";
+  const rewardUsd = pricing && typeof draft.reward_fcx === "number"
+    ? Math.round(draft.reward_fcx * pricing.usdPerFcx * 10_000) / 10_000
+    : null;
+  const totalViewCost = pricing && rewardUsd !== null
+    ? rewardUsd + pricing.platformChargePerViewUsd
+    : null;
+  const minimumRewardUsd = pricing
+    ? pricing.minimumCostPerViewUsd - pricing.platformChargePerViewUsd
+    : null;
   return [
     STEP_PROMPTS.review,
     "",
@@ -179,6 +193,14 @@ export function telegramPostAdWizardSummary(draft: JsonRecord, testMode = false)
     `<b>Original post:</b> ${escapeOptional(draft.original_post_url)}`,
     `<b>Post image:</b> ${image}`,
     `<b>Reward per view:</b> ${formatAmount(draft.reward_fcx)} FCX`,
+    ...(rewardUsd === null || totalViewCost === null || pricing === undefined
+      ? []
+      : [
+          `<b>User reward:</b> $${formatAmount(rewardUsd)} USD per view`,
+          `<b>Configured minimum user reward:</b> $${formatAmount(minimumRewardUsd)} USD`,
+          `<b>Total advertiser cost:</b> $${formatAmount(totalViewCost)} USD per view`,
+          `<b>Minimum campaign budget:</b> $${formatAmount(pricing.minimumCampaignBudgetUsd)} USD`,
+        ]),
     `<b>Viewing duration:</b> ${formatAmount(draft.view_seconds, 0)} seconds`,
     `<b>Total budget:</b> $${formatAmount(draft.budget_usd)} USD`,
     `<b>Campaign duration:</b> ${formatAmount(draft.duration_days, 0)} days`,
@@ -285,6 +307,42 @@ function previousStep(step: WizardStep): WizardStep | null {
 }
 
 type WizardIdentity = { admin: SupabaseClient; profileId: string; testMode: boolean };
+type PostAdPricing = {
+  minimumCostPerViewUsd: number;
+  platformChargePerViewUsd: number;
+  minimumCampaignBudgetUsd: number;
+  usdPerFcx: number;
+};
+
+async function postAdPricing(admin: SupabaseClient): Promise<PostAdPricing> {
+  const { data, error } = await admin.from("platform_settings")
+    .select("post_ad_minimum_cost_per_view_usd,post_ad_platform_charge_per_view_usd,post_ad_minimum_campaign_budget_usd,exchange_rate_fcx_usd")
+    .eq("id", 1)
+    .single();
+  if (error || !data) {
+    console.error("Unable to load Telegram Post Ad pricing settings", {
+      code: error?.code ?? "settings_missing",
+    });
+    throw new Error("Post Ad pricing is temporarily unavailable.");
+  }
+  const pricing = {
+    minimumCostPerViewUsd: Number(data.post_ad_minimum_cost_per_view_usd),
+    platformChargePerViewUsd: Number(data.post_ad_platform_charge_per_view_usd),
+    minimumCampaignBudgetUsd: Number(data.post_ad_minimum_campaign_budget_usd),
+    usdPerFcx: Number(data.exchange_rate_fcx_usd),
+  };
+  if (
+    !Object.values(pricing).every(Number.isFinite) ||
+    pricing.minimumCostPerViewUsd <= 0 ||
+    pricing.platformChargePerViewUsd < 0 ||
+    pricing.platformChargePerViewUsd >= pricing.minimumCostPerViewUsd ||
+    pricing.minimumCampaignBudgetUsd <= 0 ||
+    pricing.usdPerFcx <= 0
+  ) {
+    throw new Error("Post Ad pricing settings are invalid.");
+  }
+  return pricing;
+}
 
 async function linkedAdvertiser(
   telegramId: number,
@@ -365,7 +423,29 @@ async function showWizard(
   wizard: Wizard,
   prefix = "",
   responseMessageId?: number,
+  preserveCurrentPrompt = false,
 ): Promise<void> {
+  const text = wizard.step === "review"
+    ? `${prefix}${telegramPostAdWizardSummary(
+        wizard.draft,
+        Boolean(wizard.admin_test_mode),
+        await postAdPricing(getAdminClient()),
+      )}`
+    : prompt(wizard, prefix);
+  if (
+    preserveCurrentPrompt &&
+    typeof wizard.setup_prompt_message_id === "number" &&
+    await editTelegramMessageText(chatId, wizard.setup_prompt_message_id, text)
+  ) {
+    await cleanupTelegramWizardMessages(
+      chatId,
+      undefined,
+      responseMessageId,
+      deleteTelegramMessage,
+      { campaignType: "post_ad", step: wizard.step },
+    );
+    return;
+  }
   await cleanupTelegramWizardMessages(
     chatId,
     wizard.setup_prompt_message_id,
@@ -373,9 +453,6 @@ async function showWizard(
     deleteTelegramMessage,
     { campaignType: "post_ad", step: wizard.step },
   );
-  const text = wizard.step === "review"
-    ? `${prefix}${telegramPostAdWizardSummary(wizard.draft, Boolean(wizard.admin_test_mode))}`
-    : prompt(wizard, prefix);
   const sent = await sendTelegramMessageWithId(
     chatId,
     text,
@@ -523,8 +600,39 @@ async function handleText(
       chatId,
       wizard,
       `<b>⚠️ Please check this entry</b>\n\n<i>${escapeHtml(parsed)}</i>\n\n`,
+      responseMessageId,
+      true,
     );
     return true;
+  }
+  if (wizard.step === "reward_fcx" && typeof parsed.value === "number") {
+    const pricing = await postAdPricing(linked.admin);
+    const rewardUsd = Math.round(parsed.value * pricing.usdPerFcx * 10_000) / 10_000;
+    const minimumRewardUsd =
+      pricing.minimumCostPerViewUsd - pricing.platformChargePerViewUsd;
+    if (rewardUsd < minimumRewardUsd) {
+      await showWizard(
+        chatId,
+        wizard,
+        `<b>⚠️ Reward below minimum</b>\n\n<i>Enter at least $${formatAmount(minimumRewardUsd)} USD per verified view at the current exchange rate.</i>\n\n`,
+        responseMessageId,
+        true,
+      );
+      return true;
+    }
+  }
+  if (wizard.step === "budget_usd" && typeof parsed.value === "number") {
+    const pricing = await postAdPricing(linked.admin);
+    if (parsed.value < pricing.minimumCampaignBudgetUsd) {
+      await showWizard(
+        chatId,
+        wizard,
+        `<b>⚠️ Budget below minimum</b>\n\n<i>The minimum Post Ad campaign budget is $${formatAmount(pricing.minimumCampaignBudgetUsd)} USD.</i>\n\n`,
+        responseMessageId,
+        true,
+      );
+      return true;
+    }
   }
   const draft = { ...wizard.draft, [parsed.key]: parsed.value };
   if (wizard.step === "post_image" && parsed.value === null) {
@@ -547,17 +655,17 @@ async function handlePhoto(
   if (wizard.step !== "post_image") return false;
   const photo = photos.at(-1);
   if (!photo?.file_id || (photo.file_size !== undefined && photo.file_size > 5_242_880)) {
-    await showWizard(chatId, wizard, "<b>⚠️ Please upload an image no larger than 5 MB, or choose Skip Image.</b>\n\n");
+    await showWizard(chatId, wizard, "<b>⚠️ Please upload an image no larger than 5 MB, or choose Skip Image.</b>\n\n", responseMessageId, true);
     return true;
   }
   const bytes = await downloadTelegramFile(photo.file_id);
   if (!bytes || bytes.byteLength === 0 || bytes.byteLength > 5_242_880) {
-    await showWizard(chatId, wizard, "<b>⚠️ The image could not be downloaded or exceeds 5 MB. Please try another image.</b>\n\n");
+    await showWizard(chatId, wizard, "<b>⚠️ The image could not be downloaded or exceeds 5 MB. Please try another image.</b>\n\n", responseMessageId, true);
     return true;
   }
   const signature = detectTelegramPostAdImageFormat(bytes);
   if (!signature) {
-    await showWizard(chatId, wizard, "<b>⚠️ Only valid PNG, JPEG, or WebP images are supported.</b>\n\n");
+    await showWizard(chatId, wizard, "<b>⚠️ Only valid PNG, JPEG, or WebP images are supported.</b>\n\n", responseMessageId, true);
     return true;
   }
   const path = `${linked.profileId}/post-ad/${wizard.id}.${signature.ext}`;
@@ -641,6 +749,32 @@ async function showSubmission(
       await sendTelegramMessage(
         chatId,
         `<b>⚠️ Minimum campaign budget not met</b>\n\n<i>The minimum budget is $${formatAmount(result.minimum_budget_usd)} USD. Edit the budget and submit again.</i>`,
+        { replyMarkup: reviewMarkup(wizard) },
+      );
+      return;
+    }
+    if (result.error_code === "post_ad_reward_below_minimum") {
+      await sendTelegramMessage(
+        chatId,
+        `<b>⚠️ Reward below minimum</b>\n\n<i>The minimum user reward is $${formatAmount(result.minimum_reward_usd)} USD per verified view. Edit the reward and submit again.</i>`,
+        { replyMarkup: reviewMarkup(wizard) },
+      );
+      return;
+    }
+    if (
+      result.error_code === "invalid_url" ||
+      result.error_code === "invalid_image_url" ||
+      result.error_code === "invalid_image_format" ||
+      result.error_code === "invalid_campaign_values" ||
+      result.error_code === "pricing_unavailable" ||
+      result.error_code === "post_ad_cost_below_minimum"
+    ) {
+      const errorText = typeof result.error === "string"
+        ? result.error
+        : "Review the Post Ad details and try again.";
+      await sendTelegramMessage(
+        chatId,
+        `<b>⚠️ Campaign details need attention</b>\n\n<i>${escapeHtml(errorText)}</i>`,
         { replyMarkup: reviewMarkup(wizard) },
       );
       return;
@@ -752,7 +886,14 @@ export async function handleTelegramPostAdWizardCallback(
         p_wizard_id: wizard.id,
         p_expected_version: version,
       });
-    if (submitError || !isRecord(result)) {
+      if (submitError) {
+        console.error("Telegram Post Ad submission RPC failed", {
+          rpc: submitRpc,
+          database_error_code: submitError.code ?? "unknown",
+        });
+        throw new Error("Unable to confirm Post Ad submission. Check My Ads before retrying.");
+      }
+      if (!isRecord(result)) {
       throw new Error("Unable to confirm Post Ad submission. Check My Ads before retrying.");
     }
     await showSubmission(chat.id, result, wizard);

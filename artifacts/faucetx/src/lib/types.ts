@@ -574,6 +574,9 @@ export interface PlatformSettings {
   telegram_channel_max_participants: number;
   telegram_channel_min_retention_hours: number;
   telegram_channel_max_retention_hours: number;
+  post_ad_minimum_cost_per_view_usd?: number;
+  post_ad_platform_charge_per_view_usd?: number;
+  post_ad_minimum_campaign_budget_usd?: number;
   maintenance_mode: boolean;
   earning_ads_maintenance_mode: boolean;
   advertising_enabled: boolean;
