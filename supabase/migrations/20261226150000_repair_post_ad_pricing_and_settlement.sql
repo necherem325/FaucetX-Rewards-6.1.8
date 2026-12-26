@@ -81,6 +81,7 @@ DECLARE
   v_existing record;
   v_image_path text;
   v_image_metadata jsonb;
+  v_image_size bigint;
   v_title text := btrim(COALESCE(p_title, ''));
   v_description text := btrim(COALESCE(p_description, ''));
   v_post_url text := btrim(COALESCE(p_original_post_url, ''));
@@ -122,13 +123,15 @@ BEGIN
     SELECT metadata INTO v_image_metadata
     FROM storage.objects
     WHERE bucket_id = 'task-banners' AND name = v_image_path;
+    v_image_size := CASE
+      WHEN COALESCE(v_image_metadata->>'size', '') ~ '^[0-9]{1,7}$'
+        THEN (v_image_metadata->>'size')::bigint
+      ELSE NULL
+    END;
     IF NOT FOUND
        OR v_image_metadata->>'mimetype' NOT IN ('image/png', 'image/jpeg', 'image/webp')
-       OR CASE
-         WHEN COALESCE(v_image_metadata->>'size', '') ~ '^[0-9]{1,7}$'
-           THEN (v_image_metadata->>'size')::bigint NOT BETWEEN 1 AND 5242880
-         ELSE true
-       END THEN
+       OR v_image_size IS NULL
+       OR v_image_size NOT BETWEEN 1 AND 5242880 THEN
       RETURN jsonb_build_object('success', false, 'error_code', 'invalid_image_format',
         'error', 'Post image must be a PNG, JPEG, or WebP file no larger than 5 MB');
     END IF;
